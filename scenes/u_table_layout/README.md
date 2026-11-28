@@ -36,14 +36,14 @@ Overall 3720 x 2280 mm, inside opening 1800 mm.
 | TableBottom (`aluprofil_table` v1, no_brace) | 0 | 0 | 0° | floor |
 | TableLeft (same) | +1.38 | +0.90 | +90° | floor |
 | TableRight (same) | -1.38 | +0.90 | -90° | floor |
-| Wooden board (`wooden_board` v1) | +1.32 | +0.90 | 0° (long side along world Y) | left table top (z 0.68) |
-| Mixer (`mixer` v2, Mana) | +1.25 | +0.90 | 180° (front to the inside of the U) | wooden board (z 0.699) |
+| Wooden board (`wooden_board` v1, MuJoCo preview) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
+| Mixer (`mixer` v2, MuJoCo preview) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
 | Panda adapter (`panda_adapter` v1) | +1.175 | +0.250 | -135° (robot faces +135°, "south-east") | left table top; edge 75 mm from its end next to the bottom table, 100 mm from its front edge |
 | Franka Panda (`franka_panda` v1) | +1.181 | +0.244 | +135° ("south-east") | adapter (z 0.69), upright home pose |
-| Container (`container` v3, simplified) | +1.320 | +0.635 | -110° (handle points at the robot axis) | wooden board (z 0.699), between the board's robot-side edge and the mixer, 0.415 m from the robot axis; differs from the kitchen pour training's spot on the bottom table |
+| Container (`container` v3, MuJoCo preview) | +1.06 | +0.90 | -80° (handle points at the robot axis) | wooden board (z 0.699), in front of the mixer near the table edge |
 
-Positions live in `u_layout.py`; the MuJoCo preview reads `BOARD_ON` and `MIXER_ON`. The Isaac Lab spawn
-script still uses the mixer position but does not yet spawn the board.
+These board, mixer and container positions belong to the MuJoCo preview only and are defined by its
+`MUJOCO_*` constants. The shared `u_layout.py` poses and the Isaac Lab scene remain unchanged.
 
 ## Run
 
@@ -65,8 +65,8 @@ $UV python preview_U_table_layout.py --drop-test --steps 300  # check: 9 test cu
 uv run python <HestiaSim>/scenes/u_table_layout/spawn_U_table_layout.py --visualizer kit
 ```
 
-The wooden board and the corrected mixer height are currently implemented in the MuJoCo preview only;
-the Isaac Lab spawn script still places the mixer directly on the table.
+The rotated-board arrangement is preview-only; the Isaac Lab spawn script still places the mixer directly
+on the table and does not spawn the board or container.
 
 ## Robot
 
