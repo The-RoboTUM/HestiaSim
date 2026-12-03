@@ -1,0 +1,65 @@
+# mixer_station.module.yaml   (description: what the place is)   DRAFT, static first version
+# Ontology v0.9, steps 1-4 and R2-R4. Conventions: module/README.md (metres, degrees, pose = [x, y, z, yaw]).
+#
+# The wooden board is the whole module: nothing of this module stands off the board.
+# The Panda is not a member and is in no module: it stands in the scene only and acts on this station from
+# outside (decision 2026-12-03; no robot module will be written). How it learns the lever / knob positions is open.
+#
+# Frame station_origin: centre of the wooden board's TOP face, axes = the board's own axes
+#   +x along the 575 mm side, +y along the 763 mm side, z up.
+#   In scenes/u_table_layout (MuJoCo preview) +y points to the left table's front edge = the inside of the U.
+# Where the station stands in the kitchen is the scene's business, not this file's.
+#
+# Mixer pose below = the preview's current placement, rewritten in this frame:
+#   board on TableLeft at (0, 0.0385), mixer on TableLeft at (0, 0.06) yaw +90  ->  mixer (0, 0.0215) yaw +90
+#   (preview_U_table_layout.py, MUJOCO_BOARD_ON / MUJOCO_MIXER_ON, 2026-11-29).
+
+module: mixer_station
+frame: station_origin
+
+members:
+  board:
+    class: surface
+    component: wooden_board v1          # 575 x 763 x 19 mm, origin at the bottom centre
+    pose: [0.0, 0.0, -0.019, 0]         # its bottom face is 19 mm below the frame
+    size: [0.575, 0.763, 0.019]
+  mixer:
+    class: appliance
+    component: mixer v2                 # lab machine: Bosch MUMS8ZS60/01 (type plate); origin at its bottom, +x = front
+    on: board
+    pose: [0.0, 0.0215, 0.0, 90]        # front (+x of the mixer) points to +y of the frame
+    # footprint in this frame: x -0.147..+0.147, y -0.2745..+0.1825 (mixer x -0.296..+0.161, y +-0.147)
+    parts:
+      arm:                              # the tilting head ("mixer arm"), turns about a hinge
+        states: [closed, open]
+        hinge: {closed: 0, open: 75}    # degrees. PLACEHOLDER for a template, not measured. open: hinge axis pose
+      cover: {fixed_to: arm}            # lid with the chute opening. Detachable in reality; fixed to the arm for now,
+                                        # so it has no state and swings up with the arm
+      bowl:                             # static for now: does not leave the module. Later an item with a home
+        states: {contents: ingredients} # (homes: bowl -> mixer.bowl_seat)
+    states: {power: ["off", "on"]}      # binary for now; speed levels later
+    features: {}                        # deferred:
+                                        #   lever: moves the arm; swing; locked 0 deg / closed ~10-20 deg / open (up)
+                                        #          (3 positions; no `lever` kind in R4 yet -> ask ontology owner)
+                                        #   knob:  speed switch; turn
+
+homes: {}                               # none for now. The container's home is in the storage module (later);
+                                        # the bowl gets mixer.bowl_seat once it becomes an item
+
+task_space:
+  # = the board area. Which part of it the Panda reaches depends on where the scene puts the Panda: reach test
+  # 2026-11-29 (MuJoCo preview layout, kinematics only): reachable up to about x = +0.13, the far strip is not.
+  workspace: {min: [-0.2875, -0.3815, 0.0], max: [0.2875, 0.3815, null]}   # open: height
+  keep_out: []                          # open: the mixer's volume
+
+ports:
+  chute:
+    owner: mixer
+    kind: appliance_opening
+    direction: in
+    accepts: [loose_solid, liquid]
+    # floor opening of the funnel in the cover, centre: mixer frame x 0.096, z 0.233 above its bottom
+    # (kitchen_pour/layout.py CHUTE_HOLE_X = 0.078..0.114, |y| <= 0.040, lid plate top 0.233 m). Pose with the arm closed.
+    pose: [0.0, 0.1175, 0.233, 90]
+    open_when: {arm: closed}            # the chute is in the cover, which swings up with the arm. No cap.
+  # more mixer ports later (e.g. the bowl opening when the arm is open); delivery / pickup on the board later

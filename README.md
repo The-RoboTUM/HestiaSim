@@ -13,6 +13,8 @@ HestiaSim/
 │   ├── franka_panda/      Panda settings used by the pouring training (no robot files)
 │   ├── mixer/             mum8 kitchen mixer with chute (STL, IGES, USDA)
 │   └── panda_adapter/     round plate between table top and Panda (generator)
+├── module/            modules as the Hestia ontology describes them (description, state, plan YAML) + ontology PDF
+│   └── mixer_station/     mum8 mixer on the wooden board (draft)
 ├── scenes/            layouts: which components stand where
 │   └── u_table_layout/    three tables in a U + mixer + adapter + Panda + container
 └── training/          Isaac Lab task packages; each one defines its simulation environment(s)

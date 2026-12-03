@@ -1,0 +1,3 @@
+# mixer_station.plan.yaml   (plan: states that should become true, in order)   DRAFT
+# Format still open in the ontology (R10). Example = the kitchen pour task.
+- mixer.bowl: {contents: [beans]}       # poured from the container through the chute

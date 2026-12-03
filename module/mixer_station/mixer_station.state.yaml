@@ -1,0 +1,21 @@
+# mixer_station.state.yaml   (state: what is true now)   DRAFT, static first version
+# Values = the start of the MuJoCo preview scene. Items live only here (ontology step 3).
+
+module: mixer_station
+
+members:
+  board: {moved: "no"}
+  mixer: {moved: "no", power: "off", arm: closed, bowl: {contents: []}}
+
+ports:
+  chute: {open: "yes"}                  # because arm: closed
+
+items:
+  container:                            # passing through: its home is in the storage module (later)
+    class: container
+    component: container v3
+    contents: [beans]
+    on: board
+    # preview_U_table_layout.py MUJOCO_CONTAINER_ON_BOARD = (0, 0.2815); yaw: the preview turns the handle (+x)
+    # to the Panda's joint 1, which is at (-0.656, 0.160) in this frame -> -169.5 deg
+    pose: [0.0, 0.2815, 0.0, -169.5]
