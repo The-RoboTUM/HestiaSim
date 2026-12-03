@@ -1,0 +1,31 @@
+# What stands in this kitchen (first draft, 2026-12-03). Read by preview_kitchen.py; meant to be the one list
+# the later simulation (Isaac spawn, training) reads too. The tables are infrastructure and stay in u_layout.py;
+# this file places everything on them.
+#
+# Placement (same for modules and components):
+#   on:  a table from u_layout.placements(): TableBottom, TableLeft, TableRight   (or "floor")
+#   at:  [x, y] on that table's top, in the table's own frame [m]
+#        table frame: x along the length, y = depth with the front at +y, origin at the table centre
+#        ("floor": [x, y] in the world frame, origin on the floor at the bottom table's centre)
+#   yaw: rotation about z relative to the table (or the world for "floor") [deg]
+# Units: metres and degrees, z up. Things stand on the table top; no z.
+
+scene: u_table_layout
+
+# Places with meaning: each entry points to module/<module>/ (its description, state and plan files).
+# A module's state is tracked; its members and items come from that module, so don't list them again below.
+modules:
+  - module: mixer_station
+    on: TableLeft
+    at: [0.0, 0.0385]         # module frame origin = board centre (as in the U-layout preview, 2026-11-29)
+    yaw: 0                    # station +x = south, +y = east (inside of the U)
+
+# Plain layout: components placed only to see how the kitchen looks. Geometry only, no state, in no module.
+# Each entry points to components/<folder>/ ("<folder> v<N>", the same spelling the module files use).
+components: []
+# Example:
+#   - component: container v3
+#     name: spare_container   # unique in this scene (label in the viewer)
+#     on: TableBottom
+#     at: [0.30, 0.10]        # where the component's own origin goes (see its README)
+#     yaw: 0

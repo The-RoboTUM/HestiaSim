@@ -1,8 +1,16 @@
 # U table layout
 
-Three aluprofil tables (type `no_brace`, no diagonal braces) in a U, with a wooden board, mixer, Panda
-adapter plate, Franka Panda and the container on the left table (container on the board). This scene only
-references the components; it never copies their geometry.
+Three aluprofil tables (type `no_brace`, no diagonal braces) in a U: the lab kitchen. This scene only references
+components and modules; it never copies their geometry. It has two parts:
+
+- **Infrastructure:** where the tables (and the Panda adapter) stand, in `u_layout.py`. Shared by the MuJoCo
+  previews, the Isaac Lab spawn script and the training.
+- **Content:** what stands on the tables, in `scene.yaml`: **modules** (each points to `module/<name>/`; places with
+  meaning and state, e.g. the mixer station) and plain **components** (layout only, no state, in no module).
+
+Two MuJoCo previews look at it: `preview_kitchen.py` (tables + everything of `scene.yaml`, with the modules'
+semantic markers; no robot yet) and the older `preview_U_table_layout.py` (board, mixer, container, adapter and Panda
+by its own constants, plus the table drop test). Which viewer for what: the repo `README.md`.
 
 ## Layout
 
@@ -52,6 +60,8 @@ These board, mixer and container positions belong to the MuJoCo preview only and
 | `u_layout.py` | all positions (pure Python, used by both scripts) |
 | `preview_U_table_layout.py` | MuJoCo preview on a laptop (board, mixer and container visual only, no collision) |
 | `spawn_U_table_layout.py` | Isaac Lab: table USD x3 + mixer USD + adapter USD + Panda |
+| `scene.yaml` | what stands in this kitchen: `modules:` (each points to `module/<name>/`, has state) and `components:` (plain layout, geometry only), each with table, position on it, yaw (first draft) |
+| `preview_kitchen.py` | MuJoCo kitchen preview: the aluprofil tables (component STL) + everything of `scene.yaml` with its markers (boundary, members, ports, items, states); no robot yet (first draft) |
 
 ```bash
 # laptop (from this folder)
@@ -64,6 +74,28 @@ $UV python preview_U_table_layout.py --drop-test --steps 300  # check: 9 test cu
 # see components/aluprofil_table/scripts/README.md
 uv run python <HestiaSim>/scenes/u_table_layout/spawn_U_table_layout.py --visualizer kit
 ```
+
+### Kitchen preview
+
+Overview of the whole kitchen (the detail view of one module is `module/scripts/preview_module.py`). Needs only
+`mujoco` + `pyyaml`, and the `module/` folder in your checkout (sparse checkout: `git sparse-checkout add module`).
+
+```bash
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py --focus mixer_station   # start in focus mode
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py --scene my_test.yaml    # another scene file
+```
+
+- **Tab** = panel: View switches, "Components" (plain layout), one section per module (ports, items, states, plan).
+- **Go to <module>** = focus mode: camera to that module, its full panel as in the module preview ("Back to
+  kitchen" on top), only its markers and its state monitor.
+- **Shift+Tab** = state monitor of all modules (state per module, events).
+- Plain components are grey with a `[component]` label. A missing module folder or an unknown component is listed
+  under "Notes" (and in the terminal); the viewer still opens.
+- **No Panda yet:** its MuJoCo model is not in this repo (the U-layout preview loads it from `HESTIA_PANDA_MJCF` /
+  a local MuJoCo Menagerie checkout).
+- To add something: a module under `modules:` in `scene.yaml` (its folder must exist in `module/`), or a plain
+  component under `components:` (its name must be in `module/scripts/module_lib.py` `COMPONENTS`).
 
 The rotated-board arrangement is preview-only; the Isaac Lab spawn script still places the mixer directly
 on the table and does not spawn the board or container.
