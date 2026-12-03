@@ -17,16 +17,32 @@ job (a mixer station, a storage cupboard) with its own frame. Reference: `ontolo
   states, homes, ports, all in the module's own frame. Says nothing about where the module stands in the kitchen.
 - **Scene** (`scenes/`): where each module (and everything else) stands in the kitchen.
 
+See also: the repo overview and "Which viewer for what" in `../README.md`; the viewer and checker in
+`scripts/README.md`; where the modules stand in the kitchen in `../scenes/u_table_layout/scene.yaml` (kitchen
+preview: `../scenes/u_table_layout/README.md`).
+
 ## Layout
 
 ```
 module/
 ├── ontology_v0.9.pdf     the ontology (reading copy; R10: it will move to an ontology repo of its own)
-└── mixer_station/        mum8 mixer on the wooden board (first draft)
-    ├── README.md                   who made it, status, frame, components, ports
-    ├── mixer_station.module.yaml   description: what the place is
-    ├── mixer_station.state.yaml    state: what is true now
-    └── mixer_station.plan.yaml     plan: states that should become true, in order
+├── mixer_station/        mum8 mixer on the wooden board (first draft)
+│   ├── README.md                   who made it, status, frame, components, ports
+│   ├── mixer_station.module.yaml   description: what the place is
+│   ├── mixer_station.state.yaml    state: what is true now
+│   └── mixer_station.plan.yaml     plan: states that should become true, in order
+└── scripts/              tools for every module (first draft, see scripts/README.md)
+    ├── preview_module.py           MuJoCo preview of one module, alone in its own frame (Tab = controls)
+    ├── module_viewer_mujoco.py     its window: 3D view + the Tab panel
+    ├── check_modules.py            lists the problems in every module's files
+    └── module_lib.py               loads and checks the YAML, makes the markers (used by both)
+```
+
+Preview a module (only this repo needed):
+
+```bash
+cd module/scripts
+uv run --no-project --with mujoco --with pyyaml python preview_module.py mixer_station
 ```
 
 ## Files per module

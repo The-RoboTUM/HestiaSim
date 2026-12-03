@@ -3,6 +3,10 @@
 Simulation of the Hestia kitchen (roboTUM) in Isaac Lab/Sim, with quick MuJoCo previews on a laptop.
 More about the project: https://www.robotum.info/projects/hestia
 
+**Start here:** read "Layout" and "Which viewer for what" below, then the README of the folder you work in.
+Modules (`module/`), the module viewer and the kitchen preview are **first drafts** (2026-12-03, branch
+`modules/mixer-station`); their format still changes.
+
 ## Layout
 
 ```
@@ -14,27 +18,47 @@ HestiaSim/
 │   ├── mixer/             mum8 kitchen mixer with chute (STL, IGES, USDA)
 │   └── panda_adapter/     round plate between table top and Panda (generator)
 ├── module/            modules as the Hestia ontology describes them (description, state, plan YAML) + ontology PDF
-│   └── mixer_station/     mum8 mixer on the wooden board (draft)
-├── scenes/            layouts: which components stand where
-│   └── u_table_layout/    three tables in a U + mixer + adapter + Panda + container
+│   ├── mixer_station/     mum8 mixer on the wooden board (draft)
+│   └── scripts/           module viewer (one module alone) + checker, for every module
+├── scenes/            layouts: which components and modules stand where
+│   └── u_table_layout/    three tables in a U + mixer + adapter + Panda + container;
+│                          scene.yaml (modules + components placed) + kitchen preview
 └── training/          Isaac Lab task packages; each one defines its simulation environment(s)
     └── hestia_beans_pour/ HestiaBeansPour-Franka-Pour: the Panda pours beans between two cups;
                            HestiaBeansPour-Franka-Kitchen-Pour: container -> mixer chute in the U kitchen
 ```
 
 - **Component:** one real object (table, mixer, container).
-- **Scene:** a layout, which components stand where. No task, no robot logic.
+- **Module:** a bounded place with one job (e.g. the mixer station), written as the Hestia ontology describes it:
+  which components belong to it, their states, ports and items, in the module's own frame (`module/README.md`).
+- **Scene:** a layout, which components and modules stand where. No task, no robot logic.
 - **Simulation environment ("env" in Isaac Lab):** a scene plus a task: what the robot can do, what it
   observes, its reward, when an episode resets. Currently each env is defined in its training package,
   e.g. `training/hestia_beans_pour/src/hestia_beans_pour/tasks/pour/pour_env_cfg.py` (no separate
   `sim_env/` folder; open decision, see below).
 
-Every component and scene folder has its own README with the details.
+Every component, module and scene folder has its own README with the details.
+
+How they build on each other: **components** (geometry) <- **modules** (meaning: what belongs together, states,
+ports) <- **scenes** (where things stand) <- **training** (task). Each level only uses the ones before it.
+
+## Which viewer for what
+
+| I want to see ... | Run | Needs |
+|---|---|---|
+| one component, e.g. the table | `components/aluprofil_table/scripts/preview_mujoco.py` | mujoco + trimesh & co. (see its README) |
+| one module alone: does its YAML say what we mean? | `module/scripts/preview_module.py mixer_station` | mujoco, pyyaml |
+| all modules in the kitchen, with a focus mode per module | `scenes/u_table_layout/preview_kitchen.py` | mujoco, pyyaml; `module/` in the checkout |
+| the U layout with the Panda and its adapter (and the table drop test) | `scenes/u_table_layout/preview_U_table_layout.py` | mujoco + trimesh & co., a MuJoCo Menagerie Panda |
+| the scene in Isaac Lab | `scenes/u_table_layout/spawn_U_table_layout.py` | Isaac Lab workstation |
+| problems in the module files | `module/scripts/check_modules.py` | pyyaml |
+
+The exact `uv run ...` commands are in each folder's README and at the top of each script.
 
 ## Rules
 
-1. **Every component and scene folder has a `README.md`.** Add or update it in the same change as the
-   files (new object, new version, new units, new position).
+1. **Every component, module and scene folder has a `README.md`.** Add or update it in the same change as
+   the files (new object, new version, new units, new position).
 2. **Scenes reference components, never copy them**, so a new component version shows up in every scene.
 3. **Units:** STL/IGES in **mm** (hand-off files for CAD and hardware); USD, MuJoCo, Isaac in **m**, Z-up.
 4. **File names:** `<part>_v<N>.<ext>`, e.g. `container01_v2.stl`. The version counts up per object,
@@ -77,8 +101,9 @@ folder; the preview and spawn scripts both read it.
 
 ## Running
 
-- **Laptop (MuJoCo preview):** `components/` and `scenes/` are enough (sparse checkout works); the exact
-  `uv run ...` command is at the top of each script and in its README.
+- **Laptop (MuJoCo previews):** `components/` and `scenes/` are enough for the component and U-layout previews;
+  the module and kitchen previews also need `module/` (sparse checkout: `git sparse-checkout add module`). The
+  exact `uv run ...` command is at the top of each script and in its README.
 - **Isaac Lab workstation:** the `spawn_*.py` scripts and `training/`; convert the generated meshes to
   USD once (`components/aluprofil_table/scripts/README.md`).
 

@@ -15,7 +15,9 @@ First module written the ontology's way; if the format works, it becomes the exa
 - Components: `wooden_board` v1, `mixer` v2 (lab machine: Bosch MUMS8ZS60/01); item passing through:
   `container` v3
 - Ports: `chute` (in: loose solids, liquids)
-- Placed in: `scenes/u_table_layout` (left table)
+- Placed in: `scenes/u_table_layout` (left table), see `scenes/u_table_layout/scene.yaml`
+- View it: `module/scripts/preview_module.py mixer_station` (alone) or `scenes/u_table_layout/preview_kitchen.py`
+  (in the kitchen)
 
 ## What the first draft assumes
 
