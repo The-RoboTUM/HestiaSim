@@ -1,56 +1,96 @@
 # mixer_station.module.yaml   (description: what the place is)   DRAFT, static first version
 # Ontology v0.9, steps 1-4 and R2-R4. Conventions: module/README.md (metres, degrees, pose = [x, y, z, yaw]).
 #
-# The wooden board is the whole module: nothing of this module stands off the board.
+# The wooden board is not a member (11.28 meeting): it only gives the module's area (`boundary:`) and the raised
+# counter top; it is not modelled here (no member, no state). The viewers draw it under the area (`shown_as:`).
 # The Panda is not a member and is in no module: it stands in the scene only and acts on this station from
 # outside (decision 2026-12-03; no robot module will be written). How it learns the lever / knob positions is open.
 #
-# Frame station_origin: centre of the wooden board's TOP face, axes = the board's own axes
-#   +x along the 575 mm side, +y along the 763 mm side, z up.
-#   In scenes/u_table_layout (MuJoCo preview) +y points to the left table's front edge = the inside of the U.
+# Frame station_origin: corner of the wooden board's TOP face, chosen so that everything on the board has
+#   x, y >= 0 (decision 2026-12-06; was the board centre in the first draft). Right-handed, z up:
+#   +x along the 575 mm side, +y along the 763 mm side; turned 180 deg against the board STL's own axes.
+#   Board top = x 0..0.575, y 0..0.763.
+#   In scenes/u_table_layout (MuJoCo preview) +y points away from the inside of the U (to the left table's back
+#   edge) and +x to the bottom table (north). The origin is the board corner at the front edge (inside of the U)
+#   on the side of the U's opening (south), the corner farthest from the Panda.
 # Where the station stands in the kitchen is the scene's business, not this file's.
 #
 # Mixer pose below = the preview's current placement, rewritten in this frame:
 #   board on TableLeft at (0, 0.0385), mixer on TableLeft at (0, 0.06) yaw +90  ->  mixer (0, 0.0215) yaw +90
-#   (preview_U_table_layout.py, MUJOCO_BOARD_ON / MUJOCO_MIXER_ON, 2026-11-29).
+#   relative to the board centre (preview_U_table_layout.py, MUJOCO_BOARD_ON / MUJOCO_MIXER_ON, 2026-11-29);
+#   in this frame: x = 0.2875 - x_c, y = 0.3815 - y_c, yaw = yaw_c + 180  ->  mixer origin (0.2875, 0.36) yaw -90;
+#   the mixer frame (origin: corner) is its footprint corner at min x, min y here: (0.2875 - 0.1465, 0.36 - 0.161).
 
 module: mixer_station
 frame: station_origin
 
+boundary:                               # the module's area. Helper only, not a member (11.28 meeting)
+  name: counter_top                     # the surface everything of this module stands on (z = 0 of station_origin)
+  size: [0.575, 0.763]                  # x 0..0.575, y 0..0.763 from station_origin (= the wooden board, wooden_board v1,
+                                        # 575 x 763 x 19 mm)
+  raised_by: 0.019                      # station_origin is 19 mm above the table the module stands on (board thickness;
+                                        # the notes' "raised by 19 cm" read as 19 mm)
+  shown_as: wooden_board v1             # display only: the viewers draw the board under the area (origin: bottom centre)
+
 members:
-  board:
-    class: surface
-    component: wooden_board v1          # 575 x 763 x 19 mm, origin at the bottom centre
-    pose: [0.0, 0.0, -0.019, 0]         # its bottom face is 19 mm below the frame
-    size: [0.575, 0.763, 0.019]
   mixer:
     class: appliance
-    component: mixer v2                 # lab machine: Bosch MUMS8ZS60/01 (type plate); origin at its bottom, +x = front
-    on: board
-    pose: [0.0, 0.0215, 0.0, 90]        # front (+x of the mixer) points to +y of the frame
-    # footprint in this frame: x -0.147..+0.147, y -0.2745..+0.1825 (mixer x -0.296..+0.161, y +-0.147)
+    component: mixer v2                 # lab machine: Bosch MUMS8ZS60/01 (type plate)
+    origin: corner                      # mixer frame = bottom corner of its bounding box at min x, min y, front edge
+                                        # (the left-bottom corner in the viewer), axes parallel to station_origin, so
+                                        # the whole mixer has x, y, z >= 0: x 0..0.293, y 0..0.457, z 0..0.339
+    component_yaw: -90                  # the mixer CAD inside its frame: its front (CAD +x, bowl side) points to -y.
+                                        # CAD origin (bottom, on the bowl axis) at (0.1465, 0.161, 0) in this frame
+    on: counter_top
+    pose: [0.141, 0.199, 0.0, 0]        # the mixer frame in station_origin
+    # footprint in station_origin: x 0.141..0.434, y 0.199..0.656
     parts:
-      arm:                              # the tilting head ("mixer arm"), turns about a hinge
+      mixer_top:                        # the tilting head ("arm" in the first draft; renamed 11.28), turns about a hinge
         states: [closed, open]
+        driven_by: {lever: {up: open, down: closed}}   # the lever moves it: lever up = open, lever down = closed (2026-12-06)
         hinge: {closed: 0, open: 75}    # degrees. PLACEHOLDER for a template, not measured. open: hinge axis pose
-      cover: {fixed_to: arm}            # lid with the chute opening. Detachable in reality; fixed to the arm for now,
-                                        # so it has no state and swings up with the arm
-      bowl:                             # static for now: does not leave the module. Later an item with a home
-        states: {contents: ingredients} # (homes: bowl -> mixer.bowl_seat)
-    states: {power: ["off", "on"]}      # binary for now; speed levels later
-    features: {}                        # deferred:
-                                        #   lever: moves the arm; swing; locked 0 deg / closed ~10-20 deg / open (up)
-                                        #          (3 positions; no `lever` kind in R4 yet -> ask ontology owner)
-                                        #   knob:  speed switch; turn
+      cover: {fixed_to: mixer_top}      # lid with the chute opening. Detachable in reality; fixed to mixer_top for now,
+                                        # so it has no state and swings up with mixer_top
+      bowl:                             # part of the mixer while on its home; off its home it is an item (11.28)
+        component: mixer v2 bowl        # its geometry: the bowl body in mum8_chute_v2.usda (origin = centre of bottom)
+        component_yaw: -90              # its CAD axes inside the bowl frame, as for the mixer (frame x = handles)
+        home_tolerance: {position: 0.01, yaw: 5}   # m, deg: farther from home than this = left it (open: team decision)
+        home_access_when: {mixer_top: open}        # the closed head covers the bowl: it can be taken out of its home or
+                                                   # put back only while mixer_top is open (2026-12-06)
+        home: [0.1465, 0.161, 0.06, 0]  # in the mixer frame: pose of the bowl's frame when seated = the centre of its
+                                        # bottom (round bowl: exception to the corner rule, 2026-12-06), axes parallel
+                                        # to the mixer frame. Bowl in the mixer frame: x 0..0.293 (handles),
+                                        # y 0.041..0.281, z 0.06..0.23 (mum8_chute_v2.usda, bowl mesh: CAD x +-0.12,
+                                        # y +-0.1465, z 0.06..0.23 above the mixer's bottom; centred on the CAD origin)
+        states: {contents: ingredients}
+    features:                           # the parts you interact with (11.28 meeting)
+      knob:                             # the speed ring; replaces the first draft's `power: off/on` (off = "O")
+        kind: knob                      # feature kind (R4); interaction: turn
+        pose: [0.258, 0.41, 0.31, 0]    # in the mixer frame, on the side of the head (mixer_top) near its back end, as in the
+                                        # Bosch MUMS8ZS60 spec-sheet photo (dial with the orange lit ring); x = the side face
+                                        # (mesh), y and z ESTIMATED from the photo: measure on the lab machine. Feature frame
+                                        # x = its turn axis, out of the face. It sits on the head, just behind the hinge, so it
+                                        # moves a little when mixer_top opens (not modelled)
+        states: [M, "O", snail, "1", "2", "3", "4", "5", "6", "7"]   # in ring order (2026-12-06): M = max power (next to O),
+                                        # O = off, snail = slow fold-in, 1-7 = speeds (spec sheet: "7 Geschwindigkeitsstufen,
+                                        # eine Stufe zum Unterheben und eine Stufe fuer maximale Power"). A knob turns one
+                                        # step at a time (kind: knob)
+        momentary: [M]                  # only while held: springs back when let go (2026-12-06); back to which position: open
+      lever:                            # moves mixer_top: up = mixer_top goes up (open), down = it goes down (closed)
+                                        # (2026-12-06; the spec-sheet photo shows it; Bosch names it "EasyArmLift")
+        kind: lever                     # no `lever` kind in R4 yet: open for the ontology owner; interaction: move up / down
+        pose: [0.258, 0.43, 0.17, -90]  # in the mixer frame: the small silver lever on the column below the head and the
+                                        # knob (spec-sheet photo); y and z ESTIMATED from the photo: measure. Feature frame
+                                        # x = where the lever points: to the mixer's front (-y), the same way as mixer_top;
+                                        # up / down tilts it like the head
+        states: [down, up]
 
-homes: {}                               # none for now. The container's home is in the storage module (later);
-                                        # the bowl gets mixer.bowl_seat once it becomes an item
+# homes: on the part itself (`home:`, a pose in its member's frame). The container's home is in the storage module (later).
 
-task_space:
-  # = the board area. Which part of it the Panda reaches depends on where the scene puts the Panda: reach test
-  # 2026-11-29 (MuJoCo preview layout, kinematics only): reachable up to about x = +0.13, the far strip is not.
-  workspace: {min: [-0.2875, -0.3815, 0.0], max: [0.2875, 0.3815, null]}   # open: height
-  keep_out: []                          # open: the mixer's volume
+task_space: open                        # 11.28 meeting: open for now. Notes for later: which part of the area the Panda
+                                        # reaches depends on where the scene puts it; reach test 2026-11-29 (MuJoCo preview
+                                        # layout, kinematics only): down to about x = 0.1575, the far strip (small x) not;
+                                        # keep_out: the mixer's volume
 
 ports:
   chute:
@@ -58,8 +98,19 @@ ports:
     kind: appliance_opening
     direction: in
     accepts: [loose_solid, liquid]
-    # floor opening of the funnel in the cover, centre: mixer frame x 0.096, z 0.233 above its bottom
-    # (kitchen_pour/layout.py CHUTE_HOLE_X = 0.078..0.114, |y| <= 0.040, lid plate top 0.233 m). Pose with the arm closed.
-    pose: [0.0, 0.1175, 0.233, 90]
-    open_when: {arm: closed}            # the chute is in the cover, which swings up with the arm. No cap.
-  # more mixer ports later (e.g. the bowl opening when the arm is open); delivery / pickup on the board later
+    frame: mixer                        # pose in the mixer frame: the port moves with the mixer (11.28 meeting)
+    # floor opening of the funnel in the cover, centre: 0.096 in front of the mixer CAD origin, 0.233 above its bottom
+    # (kitchen_pour/layout.py CHUTE_HOLE_X = 0.078..0.114, |y| <= 0.040, lid plate top 0.233 m). Pose with mixer_top
+    # closed. In the mixer frame (front = -y): x 0.1465, y 0.161 - 0.096 = 0.065; yaw -90 = facing the mixer's front
+    pose: [0.1465, 0.065, 0.233, -90]
+    open_when: {mixer_top: closed}      # the chute is in the cover, which swings up with mixer_top. No cap.
+  pickup_zone:                          # the module's door (11.28 meeting, 2026-12-06): an item is handed to the module or
+    owner: mixer_station                # taken away to another module only here, by a human or a robot arm. Inside the
+    kind: transfer_zone                 # module items can stand anywhere. A port of the module itself, fixed to
+                                        # station_origin. Which module it connects to (transport, storage): open
+    direction: both                     # in: put down for the module; out: picked up from it
+    capacity: 1                         # one item at a time
+    pose: [0.1575, 0.0, 0.0, 0]         # the zone's corner (left-bottom rule) in station_origin
+    size: [0.4175, 0.199]               # x 0.1575..0.575: the part of the board in front of the mixer the Panda reaches
+                                        # (reach test 2026-11-29); y 0..0.199: up to the mixer's foot
+  # more mixer ports later (e.g. the bowl opening when mixer_top is open)

@@ -9,10 +9,20 @@ First module written the ontology's way; if the format works, it becomes the exa
   ontology owner what the ontology wants a module to look like; the outcome of that discussion is written down
   outside this repo. The draft is not corrected yet: the corrections come in the next commit.
 - Ontology: v0.9 (steps 1 to 4, R2 to R4), `../ontology_v0.9.pdf`
-- Frame `station_origin`: centre of the wooden board's top face; +x along the 575 mm side, +y along the 763 mm
-  side, z up. In `scenes/u_table_layout`, +y points to the inside of the U.
-- Boundary: the wooden board, 575 x 763 mm; nothing of the module stands off the board.
-- Components: `wooden_board` v1, `mixer` v2 (lab machine: Bosch MUMS8ZS60/01); item passing through:
+- Frame `station_origin`: corner of the wooden board's top face, so everything on the board has x, y >= 0
+  (2026-12-06; the first draft used the board centre); +x along the 575 mm side, +y along the 763 mm side, z up,
+  right-handed (turned 180 deg against the board STL's axes). In `scenes/u_table_layout`, +y points away from
+  the inside of the U.
+- Mixer frame: `origin: corner`, the bottom corner of the mixer's bounding box at its front edge (left-bottom in
+  the viewer), axes parallel to `station_origin`, so the whole mixer is at x, y, z >= 0. The mixer's front (CAD +x,
+  bowl side) points to -y of its frame (`component_yaw: -90`).
+- Items use the same corner rule (container: `origin: corner` in the state file).
+- Homes: on the part itself, `mixer.bowl.home`, a pose in the mixer frame. The bowl's
+  frame is the centre of its bottom (round: exception to the corner rule).
+- Boundary: `counter_top`, the wooden board's top face, 575 x 763 mm, raised 19 mm above the table; nothing of the
+  module stands off it. The board is not a member (11.28 meeting): it only gives the area, and the viewers draw it
+  (`shown_as: wooden_board v1`). `task_space: open`.
+- Components: `mixer` v2 (lab machine: Bosch MUMS8ZS60/01); shown under the area: `wooden_board` v1; item passing through:
   `container` v3
 - Ports: `chute` (in: loose solids, liquids)
 - Placed in: `scenes/u_table_layout` (left table), see `scenes/u_table_layout/scene.yaml`
@@ -23,9 +33,10 @@ First module written the ontology's way; if the format works, it becomes the exa
 
 - **Robot:** the Panda is not a member and is in no module: it stands in the scene only and acts on the
   station from outside (decision 2026-12-03; no robot module is written).
-- **Mixer:** states `power` off/on; part `arm` (tilting head) closed/open, hinge 0 / 75 deg as a placeholder;
-  the cover (with the chute) is fixed to the arm; the bowl is a static part for now.
-- **Port:** only `chute`, open while `arm: closed`. Delivery / pickup and further mixer ports later.
-- **Features:** lever (moves the arm) and knob (speed) deferred.
-- **Items:** the container passes through (its home is in storage, later); no homes in this module for now.
-- All states binary for now.
+- **Mixer:** features `knob` and `lever` (below); part `mixer_top` (tilting head; `arm` in the first draft, renamed in the
+  11.28 meeting) closed/open, hinge 0 / 75 deg as a placeholder; the cover (with the chute) is fixed to `mixer_top`; the bowl is a static part for now.
+- **Port:** only `chute`, open while `mixer_top: closed`. Delivery / pickup and further mixer ports later.
+- **Features:** `knob` (speed ring M, O, snail, 1-7, turned one step at a time; M only while held) on the side of
+  the head near its back, and `lever` on the column below it (down / up): lever up = `mixer_top` goes up (open),
+  lever down = it goes down (closed). Positions estimated from the Bosch spec-sheet photo.
+- **Items:** the container passes through (its home is in storage, later).

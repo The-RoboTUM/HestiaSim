@@ -17,8 +17,9 @@ scene: u_table_layout
 modules:
   - module: mixer_station
     on: TableLeft
-    at: [0.0, 0.0385]         # module frame origin = board centre (as in the U-layout preview, 2026-11-29)
-    yaw: 0                    # station +x = south, +y = east (inside of the U)
+    at: [0.2875, 0.42]        # module frame origin = board corner: board centre (0, 0.0385) as in the U-layout
+                              # preview (2026-11-29) plus half the board (0.2875, 0.3815)
+    yaw: 180                  # station +x = north, +y = west (away from the inside of the U)
 
 # Plain layout: components placed only to see how the kitchen looks. Geometry only, no state, in no module.
 # Each entry points to components/<folder>/ ("<folder> v<N>", the same spelling the module files use).

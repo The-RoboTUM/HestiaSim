@@ -4,18 +4,20 @@
 module: mixer_station
 
 members:
-  board: {moved: "no"}
-  mixer: {moved: "no", power: "off", arm: closed, bowl: {contents: []}}
+  mixer: {moved: "no", knob: "O", lever: down, mixer_top: closed, bowl: {contents: []}}
 
 ports:
-  chute: {open: "yes"}                  # because arm: closed
+  chute: {open: "yes"}                  # because mixer_top: closed
 
 items:
   container:                            # passing through: its home is in the storage module (later)
     class: container
     component: container v3
+    origin: corner                      # container frame = corner of its bounding box at min x, min y, bottom, in its
+                                        # own axes (+x = handle side), so the container has x 0..0.19, y 0..0.12, z 0..0.07
     contents: [beans]
-    on: board
-    # preview_U_table_layout.py MUJOCO_CONTAINER_ON_BOARD = (0, 0.2815); yaw: the preview turns the handle (+x)
-    # to the Panda's joint 1, which is at (-0.656, 0.160) in this frame -> -169.5 deg
-    pose: [0.0, 0.2815, 0.0, -169.5]
+    at: pickup_zone                     # handed to the module here: the start of the pour (11.28 meeting)
+    # preview_U_table_layout.py MUJOCO_CONTAINER_ON_BOARD = (0, 0.2815) from the board centre = its bottom centre
+    # (0.2875, 0.1) here; yaw: the preview turns the handle (+x) to the Panda's joint 1, which is at (0.9435, 0.2215)
+    # in this frame -> 10.5 deg. Corner = bottom centre + rot(10.5) * (-0.095, -0.06) = (0.205, 0.0237)
+    pose: [0.205, 0.0237, 0.0, 10.5]
