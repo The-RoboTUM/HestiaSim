@@ -1,30 +1,25 @@
-"""Hestia module files -> checked data -> plain markers. No MuJoCo or Isaac imports (numpy + PyYAML only).
+"""Viewer side of the Hestia modules: markers (frames, boxes, zones, labels), colours and the panel rows.
 
-Used by preview_module.py (MuJoCo) and check_modules.py; an Isaac Lab back end could draw the same markers.
+Reads the module through module_rules.py (the format and its rules) and turns it into plain markers and text rows.
+No MuJoCo or Isaac imports: preview_module.py / preview_kitchen.py (MuJoCo) draw them, an Isaac back end could too.
 """
 
-import copy
 import math
-import os
-import re
 
 import numpy as np
-import yaml
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-HESTIA = os.path.dirname(os.path.dirname(HERE))   # repo root: module/scripts/ -> module/ -> HestiaSim/
-MODULE_ROOT = os.path.join(HESTIA, "module")
+from module_rules import feature_pose, current  # noqa: F401
+from module_rules import (  # noqa: F401  (the rules the viewer needs)
+    COMPONENTS, _get, boundary, component_pose, frame_height, in_member_frame,
+    item_holder, items_at, member_homes, parts_away, port_centre, port_holds,
+    port_open, port_pose, rot_z, switchable_states,
+)
 
-KNOWN_VERSIONS = {"hestia/v0.9-draft"}
 
-# component name in the YAML ("<folder> v<N>") -> mesh file, units, and how to put its origin where the module
-# README says it is. Needed because the names cannot be resolved mechanically yet: wooden_board_v1_nov26.stl breaks
-# the <part>_v<N> naming rule, and the mixer STL's origin is 0.233 m above its bottom (component README).
-COMPONENTS = {
-    "wooden_board v1": dict(file="components/wooden_board/wooden_board_v1_nov26.stl", scale=0.001, lift=0.0),
-    "mixer v2": dict(file="components/mixer/mum8_chute_v2.stl", scale=0.001, lift=0.233),
-    "container v3": dict(file="components/container/container01_v3.stl", scale=0.001, lift=0.0),
-}
+# Where a part sits inside its member's mesh (component's own coordinates, metres), so the viewer can hide it there
+# while the part is away from its home (then it is an item, drawn on its own). Box read off the USD bowl mesh.
+PART_IN_MESH = {("mixer v2", "bowl"): dict(lo=(-0.125, -0.15, 0.055), hi=(0.125, 0.15, 0.226))}
+
 
 # Colours: state in Okabe-Ito bluish-green / vermilion plus shape; categories in the ontology's figure
 # colours; structure neutral.
@@ -32,158 +27,47 @@ def _hex(h, a=1.0):
     return tuple(int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)) + (a,)
 
 
-COL = dict(open=_hex("#009E73"), closed=_hex("#D55E00"), item=_hex("#E69F00"), member=_hex("#0072B2"),
+COL = dict(feature=_hex("#56B4E9"), open=_hex("#009E73"), closed=_hex("#D55E00"), item=_hex("#E69F00"), member=_hex("#0072B2"),
            space=_hex("#444444"), boundary=_hex("#3A3A3A"), carried=_hex("#CC79A7"), x=(1, 0, 0, 1), y=(0, 1, 0, 1), z=(0, 0, 1, 1),
            white=(1, 1, 1, 1))
+
+
 FRAME_LEN = 0.12
+
+
+MEMBER_FRAME_LEN = 0.08
+
+
+HOME_FRAME_LEN = 0.05
+
+
 LABEL_DZ = {"port": 0.10, "item": 0.05, "member": 0.46}
 
 
-# ---------------------------------------------------------------- loading
-class Yaml12Loader(yaml.SafeLoader):
-    """YAML 1.2 booleans: only true / false. PyYAML's default (1.1) turns `on`, `off`, `yes`, `no` into booleans,
-    the key `on:` included."""
+def part_bodies(m):
+    """[(member, part, component)] of parts with a home and a geometry of their own: the viewer draws them as
+    bodies that move (on their home, or where the item is)."""
+    return [(mn, pn, part["component"]) for mn, mem in (m["desc"].get("members") or {}).items()
+            for pn, part in ((mem or {}).get("parts") or {}).items()
+            if isinstance(part, dict) and "home" in part and part.get("component") in COMPONENTS]
 
 
-Yaml12Loader.yaml_implicit_resolvers = {k: [(t, r) for t, r in v if t != "tag:yaml.org,2002:bool"]
-                                        for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()}
-Yaml12Loader.add_implicit_resolver("tag:yaml.org,2002:bool", re.compile(r"^(?:true|false)$"), list("tf"))
-
-
-def module_names():
-    return sorted(d for d in os.listdir(MODULE_ROOT)
-                  if os.path.isfile(os.path.join(MODULE_ROOT, d, f"{d}.module.yaml")))
-
-
-def load_module(name):
-    """{'name', 'desc', 'state', 'plan', 'problems'}; state is a copy that a viewer may change."""
-    folder = os.path.join(MODULE_ROOT, name)
-
-    def read(kind, default):
-        path = os.path.join(folder, f"{name}.{kind}.yaml")
-        if not os.path.isfile(path):
-            return default
-        with open(path) as f:
-            return yaml.load(f, Loader=Yaml12Loader) or default
-
-    m = dict(name=name, desc=read("module", {}), state=read("state", {}), plan=read("plan", []))
-    m["state_file"] = copy.deepcopy(m["state"])
-    m["problems"] = check(m)
-    return m
-
-
-def component_file(name):
-    c = COMPONENTS.get(name)
-    return None if c is None else os.path.join(HESTIA, c["file"])
-
-
-# ---------------------------------------------------------------- checks
-def switchable_states(desc):
-    """[(member, key, [values])]: every state the description lists with its possible values (parts included)."""
-    out = []
-    for mname, mem in (desc.get("members") or {}).items():
-        for key, vals in (mem.get("states") or {}).items():
-            if isinstance(vals, list):
-                out.append((mname, key, vals))
-        for pname, part in (mem.get("parts") or {}).items():
-            vals = (part or {}).get("states")
-            if isinstance(vals, list):
-                out.append((mname, pname, vals))
-    return out
-
-
-def current(state, member, key):
-    return ((state.get("members") or {}).get(member) or {}).get(key)
-
-
-def check(m):
-    """List of problems (strings). Read-only."""
-    desc, state, plan = m["desc"], m["state"], m["plan"]
-    probs = []
-    if desc.get("ontology") not in KNOWN_VERSIONS:
-        probs.append(f"no known `ontology:` version field (expected one of {sorted(KNOWN_VERSIONS)})")
-    members = desc.get("members") or {}
-    for mname, mem in members.items():
-        comp = mem.get("component")
-        if comp and component_file(comp) is None:
-            probs.append(f"{mname}: component `{comp}` not in the lookup table")
-        elif comp and not os.path.isfile(component_file(comp)):
-            probs.append(f"{mname}: file for `{comp}` missing ({COMPONENTS[comp]['file']})")
-        if mem.get("on") and mem["on"] not in members:
-            probs.append(f"{mname}: on `{mem['on']}`, which is not a member")
-        for pname, part in (mem.get("parts") or {}).items():
-            st = (part or {}).get("states")
-            if isinstance(st, dict) and "contents" in st:
-                probs.append(f"{mname}.{pname}: has `contents`, so it can be carried away -> an item with a home "
-                             f"(ontology v0.9 p.3), not a part")
-    allowed = {(mn, k): v for mn, k, v in switchable_states(desc)}
-    for mname, vals in (state.get("members") or {}).items():
-        if mname not in members:
-            probs.append(f"state: member `{mname}` is not in the description")
-            continue
-        for k, v in (vals or {}).items():
-            if (mname, k) in allowed and v not in allowed[(mname, k)]:
-                probs.append(f"state: {mname}.{k} = {v!r}, allowed {allowed[(mname, k)]}")
-    for pname, port in (desc.get("ports") or {}).items():
-        owner = port.get("owner")
-        if owner not in members:
-            probs.append(f"port {pname}: owner `{owner}` is not a member")
-        for k, v in (port.get("open_when") or {}).items():
-            if (owner, k) not in allowed:
-                probs.append(f"port {pname}: open_when `{k}` is not a state of `{owner}`")
-            elif v not in allowed[(owner, k)]:
-                probs.append(f"port {pname}: open_when {k} = {v!r}, allowed {allowed[(owner, k)]}")
-        sp = (state.get("ports") or {}).get(pname)
-        if sp and "open" in sp and port.get("open_when"):
-            probs.append(f"port {pname}: `open` is stored in the state file but follows from open_when (derived)")
-    for iname, item in (state.get("items") or {}).items():
-        if item.get("on") and item["on"] not in members:
-            probs.append(f"item {iname}: on `{item['on']}`, which is not a member")
-        comp = item.get("component")
-        if comp and component_file(comp) is None:
-            probs.append(f"item {iname}: component `{comp}` not in the lookup table")
-    for step in plan:
-        for path in step:
-            mname = path.split(".")[0]
-            if mname not in members:
-                probs.append(f"plan: `{path}` does not start with a member")
-    return probs
-
-
-# ---------------------------------------------------------------- logic
-def port_holds(m, pname):
-    """What a port holds now: the state's `holds` (ontology p.17), else an item whose `at:` is this port, else None."""
-    sp = (m["state"].get("ports") or {}).get(pname) or {}
-    if sp.get("holds"):
-        return sp["holds"]
-    for iname, item in (m["state"].get("items") or {}).items():
-        if item.get("at") == pname:
-            return iname
-    return None
-
-
-def item_holder(m, iname):
-    """Where an item is right now: ('member', name) for `on:`, ('port', name) for `at:`, ('carried', by) for
-    `carried_by:`, or (None, None). Items are not bounded to a module; this is only where it is now."""
-    item = (m["state"].get("items") or {}).get(iname) or {}
-    if item.get("at"):
-        return "port", item["at"]
-    if item.get("carried_by"):
-        return "carried", item["carried_by"]
-    if item.get("on"):
-        return "member", item["on"]
-    return None, None
+def part_mesh_pose(m, mname, pname):
+    """(x, y, z, yaw) in the module frame where the part's mesh goes now: at the item's pose while it is an item,
+    else on its home in the member frame."""
+    iname = parts_away(m).get((mname, pname))
+    if iname:
+        return component_pose(m["state"]["items"][iname])
+    mem = m["desc"]["members"][mname]
+    part = mem["parts"][pname]
+    x, y, z, yaw = in_member_frame(mem, part["home"])
+    return x, y, z, yaw + (part.get("component_yaw") or 0)
 
 
 def item_where(m, iname, with_module=True):
     kind, name = item_holder(m, iname)
     where = {"member": f"on {name}", "port": f"at port {name}", "carried": f"carried by {name}"}.get(kind, "?")
     return f"@ {m['name']}, {where}" if with_module else where
-
-
-def port_open(m, pname):
-    port = m["desc"]["ports"][pname]
-    return all(current(m["state"], port.get("owner"), k) == v for k, v in (port.get("open_when") or {}).items())
 
 
 def plan_rows(m):
@@ -199,34 +83,6 @@ def plan_rows(m):
     return rows
 
 
-# ---------------------------------------------------------------- frame + markers
-class Frame:
-    """The module frame in the world: position + yaw (deg)."""
-
-    def __init__(self, x=0.0, y=0.0, z=0.0, yaw_deg=0.0):
-        self.p, self.yaw = np.array([x, y, z], float), yaw_deg
-        self.R = rot_z(yaw_deg)
-
-    def point(self, xyz):
-        return self.p + self.R @ np.asarray(xyz, float)
-
-
-def rot_z(deg):
-    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
-
-
-def boundary(m):
-    """The module's boundary as the viewer draws it: the footprint of its `surface` member (viewer convention,
-    2026-12-03; the ontology has no boundary field). {'member', 'centre' (x, y), 'half' (hx, hy), 'yaw'} or None."""
-    for mname, mem in (m["desc"].get("members") or {}).items():
-        if mem.get("class") == "surface" and "pose" in mem and "size" in mem:
-            x, y, _, yaw = mem["pose"]
-            sx, sy = mem["size"][:2]
-            return dict(member=mname, centre=(x, y), half=(sx / 2, sy / 2), yaw=yaw)
-    return None
-
-
 def _rect_corners(fr, centre, half, yaw, z):
     R = rot_z(yaw)[:2, :2]
     pts = [np.array(centre) + R @ np.array([sx * half[0], sy * half[1]]) for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
@@ -240,6 +96,13 @@ def box_edges(centre, half, R, width, rgba):
                for sx in (-1, 1) for sy in (-1, 1) for sz in (-1, 1)}
     edges = [(a, b) for a in corners for b in corners if a < b and sum(x != y for x, y in zip(a, b)) == 1]
     return [("capsule", corners[a], corners[b], width, rgba) for a, b in edges]
+
+
+def _axes(fr, pose, length, width):
+    """Three arrows (x red, y green, z blue) of a frame at `pose` [x, y, z, yaw] in the module frame."""
+    o = fr.point(pose[:3]) + (0, 0, 0.006)
+    R = fr.R @ rot_z(pose[3])
+    return [("arrow", o, o + R @ (length * np.eye(3)[i]), width, COL[n]) for i, n in enumerate("xyz")]
 
 
 def markers(m, fr, item_boxes=None, show_frame=True, overlay=True, show_boundary=True, member_boxes=None):
@@ -264,7 +127,7 @@ def markers(m, fr, item_boxes=None, show_frame=True, overlay=True, show_boundary
         out.append(("box", c, (b["half"][0], b["half"][1], 0.001), R, (0.85, 0.86, 0.88, 0.25)))  # light fill, dark outline
         cs = _rect_corners(fr, b["centre"], b["half"], b["yaw"], 0.005)
         out += [("capsule", a, q, 0.006, COL["boundary"]) for a, q in zip(cs, cs[1:] + cs[:1])]
-        out.append(("label", cs[2] + (0, 0, 0.03), f"{m['name']} (boundary)"))  # front corner (+x, +y) in the isometric start view
+        out.append(("label", cs[3] + (0, 0, 0.03), f"{m['name']} (boundary: {b['name']})"))  # corner (0, +y): left in the start view
 
     if not overlay:
         return out
@@ -283,9 +146,18 @@ def markers(m, fr, item_boxes=None, show_frame=True, overlay=True, show_boundary
         out.append(("label", fr.point((hi[0], lo[1], 0.01)), "task space"))
 
     for pname, port in (desc.get("ports") or {}).items():
-        pp = fr.point(port["pose"][:3])
+        pp = fr.point(port_centre(m, pname)[:3])
         is_open = port_open(m, pname)
         col = COL["open"] if is_open else COL["closed"]
+        size = port.get("size")
+        if isinstance(size, list) and len(size) >= 2:  # a zone: its area on the surface, outline + faint fill
+            x0, y0, z0, zyaw = port_pose(m, pname)
+            Rz = rot_z(zyaw)
+            cs = [fr.point(np.array([x0, y0, z0 + 0.004]) + Rz @ np.array([a, b, 0.0]))
+                  for a, b in ((0, 0), (size[0], 0), (size[0], size[1]), (0, size[1]))]
+            out += [("capsule", a, b, 0.005, col) for a, b in zip(cs, cs[1:] + cs[:1])]
+            out.append(("box", pp + (0, 0, 0.002),
+                        (size[0] / 2, size[1] / 2, 0.001), fr.R @ Rz, col[:3] + (0.18,)))
         out.append(("sphere", pp, 0.022, col))
         if is_open:
             out.append(("arrow", pp + (0, 0, 0.16), pp + (0, 0, 0.03), 0.010, col))
@@ -297,13 +169,13 @@ def markers(m, fr, item_boxes=None, show_frame=True, overlay=True, show_boundary
         out.append(("label", pp + (0, 0, LABEL_DZ["port"]), f"{pname} [port]" + (f" holds {holds}" if holds else "")))
         owner = (desc.get("members") or {}).get(port.get("owner")) or {}
         if "pose" in owner:  # thin grey line from the port to its owner member's label
-            out.append(("capsule", pp + (0, 0, 0.03), fr.point(owner["pose"][:3]) + (0, 0, LABEL_DZ["member"] - 0.02),
+            out.append(("capsule", pp + (0, 0, 0.03), fr.point(component_pose(owner)[:3]) + (0, 0, LABEL_DZ["member"] - 0.02),
                         0.002, COL["space"]))
 
     for iname, item in (state.get("items") or {}).items():  # items: not bounded; shown with where they are now
         if "pose" not in item or not item_boxes or iname not in item_boxes:
             continue
-        ix, iy, iz, iyaw = item["pose"]
+        ix, iy, iz, iyaw = component_pose(item)  # mesh origin; the item frame may be its corner (`origin:`)
         blo, bhi = (np.asarray(v, float) for v in item_boxes[iname])
         R = rot_z(fr.yaw + iyaw)
         ip = fr.point((ix, iy, iz)) + R @ ((blo + bhi) / 2)
@@ -316,38 +188,71 @@ def markers(m, fr, item_boxes=None, show_frame=True, overlay=True, show_boundary
         out.append(("label", top + (0, 0, LABEL_DZ["item"]), f"{iname} [item] {item_where(m, iname, with_module=False)}"))
         target = None  # thin line from the item to its holder
         if kind == "port" and holder in (desc.get("ports") or {}):
-            target = fr.point(desc["ports"][holder]["pose"][:3])
+            target = fr.point(port_centre(m, holder)[:3])
         elif kind == "member" and holder in (desc.get("members") or {}):
-            hp = (desc["members"][holder].get("pose") or [0, 0, 0])[:3]
+            hm = desc["members"][holder]
+            hp = component_pose(hm)[:3] if "pose" in hm else (0, 0, 0)
             target = fr.point((hp[0], hp[1], 0.006))  # the holder's origin on the board surface
         if target is not None:
             out.append(("capsule", top, target, 0.0025, col))
+        if show_frame:  # the item's own frame (its `pose`, the bounding-box corner for `origin: corner`)
+            out += _axes(fr, item["pose"], MEMBER_FRAME_LEN, 0.007) + [("label", fr.point(item["pose"][:3]) + (0, 0, 0.026), f"{iname} frame")]
+
+    for mname, pname, _, hp in member_homes(m):  # homes: short axes + name, in the member's frame
+        o = fr.point(hp[:3]) + (0, 0, 0.004)
+        R = fr.R @ rot_z(hp[3])
+        for i, name in enumerate("xyz"):
+            e = np.zeros(3)
+            e[i] = HOME_FRAME_LEN
+            out.append(("arrow", o, o + R @ e, 0.005, COL[name]))
+        away = parts_away(m).get((mname, pname))
+        out.append(("label", o + (0, 0, 0.015), f"{mname}.{pname}.home" + (f" (empty: {away} is an item)" if away else "")))
+
+    for mname, mem in (desc.get("members") or {}).items():  # features: a disk on its axis + name and current state
+        for fname in ((mem or {}).get("features") or {}):
+            fp = feature_pose(m, mname, fname)
+            if fp is None:
+                continue
+            o = fr.point(fp[:3])
+            R = fr.R @ rot_z(fp[3])
+            axis = R @ np.array([1.0, 0.0, 0.0])
+            if _get(mem, "features", fname, "kind") == "lever":  # a lever: a bar along its x (where it points), tilted
+                ang = math.radians({"up": 25, "down": -25}.get(str(current(state, mname, fname)), 0))  # up / down
+                d = axis * math.cos(ang) + np.array([0.0, 0.0, math.sin(ang)])
+                out.append(("capsule", o, o + d * 0.045, 0.008, COL["feature"]))
+                out.append(("arrow", o + d * 0.045, o + d * 0.085, 0.004, COL["feature"]))
+            else:  # a knob (and anything else): a disk on its turn axis, arrow out of the face
+                out.append(("capsule", o, o + axis * 0.012, 0.022, COL["feature"]))
+                out.append(("arrow", o + axis * 0.012, o + axis * 0.06, 0.004, COL["feature"]))
+            val = current(state, mname, fname)
+            out.append(("label", o + axis * 0.07 + (0, 0, 0.03), f"{fname} [feature]" + (f": {val}" if val is not None else "")))
 
     for mname, mem in (desc.get("members") or {}).items():  # members: fixed, part of the module -> blue outline box
         if mem.get("class") == "surface":   # the surface member is the boundary already
             continue
-        if member_boxes and mname in member_boxes and "pose" in mem:
+        if "pose" not in mem:
+            continue
+        cp = component_pose(mem)
+        if member_boxes and mname in member_boxes:
             blo, bhi = (np.asarray(v, float) for v in member_boxes[mname])
             blo, bhi = blo + (-0.003, -0.003, 0.004), bhi + 0.003  # bottom edges just above the surface, not inside it
-            R = rot_z(fr.yaw + mem["pose"][3])
-            out += box_edges(fr.point(mem["pose"][:3]) + R @ ((blo + bhi) / 2), (bhi - blo) / 2, R,
+            R = rot_z(fr.yaw + cp[3])
+            out += box_edges(fr.point(cp[:3]) + R @ ((blo + bhi) / 2), (bhi - blo) / 2, R,
                              0.003, COL["member"])
-        out.append(("label", fr.point(mem["pose"][:3]) + (0, 0, LABEL_DZ["member"]), f"{mname} [member]"))
+        out.append(("label", fr.point(cp[:3]) + (0, 0, LABEL_DZ["member"]), f"{mname} [member]"))
+        if show_frame:  # the member's own frame (its `pose`): short axes + name
+            o = fr.point(mem["pose"][:3]) + (0, 0, 0.006)
+            R = fr.R @ rot_z(mem["pose"][3])
+            for i, name in enumerate("xyz"):
+                e = np.zeros(3)
+                e[i] = MEMBER_FRAME_LEN
+                out.append(("arrow", o, o + R @ e, 0.007, COL[name]))
+            out.append(("label", o + (0, 0, 0.02), f"{mname} frame"))
     return out
 
 
-# ---------------------------------------------------------------- panel rows (all format knowledge stays in this file)
 # When the YAML structure changes, adapt the functions below (and markers()); preview_module.py only shows the rows.
 MISSING = "-"  # plain ASCII: MuJoCo fonts have no long dash
-
-
-def _get(d, *path, default=None):
-    """Nested get that never raises: _get(desc, 'ports', 'chute', 'owner')."""
-    for k in path:
-        if not isinstance(d, dict) or k not in d:
-            return default
-        d = d[k]
-    return d
 
 
 def _join(v):
@@ -368,8 +273,11 @@ def port_names(m):
 def port_rows(m, pname):
     """[(label, value)] under the port's status row."""
     p = _get(m["desc"], "ports", pname, default={}) or {}
-    return [("owner", _join(p.get("owner"))), ("holds", port_holds(m, pname) or "empty"),
+    rows = [("owner", _join(p.get("owner"))), ("holds", port_holds(m, pname) or "empty"),
             ("accepts", _join(p.get("accepts"))), ("needs", _join(p.get("open_when")))]
+    if "capacity" in p:
+        rows.append(("capacity", f"{len(items_at(m, pname))} of {p['capacity']}"))
+    return rows
 
 
 def port_status(m, pname):
@@ -399,10 +307,10 @@ def module_rows(m):
     feats = [f"{mn}.{f}" for mn, mem in (_get(d, "members", default={}) or {}).items()
              for f in ((mem or {}).get("features") or {})]
     b = boundary(m)
-    return [("boundary", f"{b['member']}, {2 * b['half'][0] * 1000:.0f} x {2 * b['half'][1] * 1000:.0f} mm" if b
-             else "none (no surface member)"),
+    return [("boundary", f"{b['name']}, {2 * b['half'][0] * 1000:.0f} x {2 * b['half'][1] * 1000:.0f} mm, "
+             f"+{frame_height(m) * 1000:.0f} mm" if b else "none (no boundary:)"),
             ("task space", "board area, height open" if len(hi) == 3 and hi[2] is None else ("set" if ts else "open")),
-            ("homes", _join(list(d["homes"])) if d.get("homes") else "none"),
+            ("homes", ", ".join(f"{mn}.{pn}" for mn, pn, *_ in member_homes(m)) or "none"),
             ("features", ", ".join(feats) if feats else "none yet (deferred)"),
             ("keep_out", f"{len(ts['keep_out'])} box(es)" if ts.get("keep_out") else "open")]
 
@@ -411,11 +319,12 @@ def module_rows(m):
 # (State paths: the state monitor shows every state value, so they are not filtered here.)
 USED = {
     "desc": ["module", "frame", "members.*.class", "members.*.component", "members.*.pose", "members.*.size",
-             "members.*.on", "members.*.parts.*.hinge", "members.*.parts.*.fixed_to", "members.*.features", "homes", "task_space.workspace.*", "task_space.keep_out",
-             "ports.*.owner", "ports.*.kind", "ports.*.direction", "ports.*.accepts", "ports.*.pose",
+             "members.*.on", "members.*.origin", "members.*.component_yaw", "members.*.parts.*.hinge", "members.*.parts.*.enter_when", "members.*.parts.*.driven_by", "members.*.parts.*.fixed_to", "members.*.parts.*.home",
+             "members.*.parts.*.component", "members.*.parts.*.component_yaw", "members.*.parts.*.home_tolerance", "members.*.parts.*.home_access_when", "members.*.features", "homes", "task_space.workspace.*", "task_space.keep_out",
+             "boundary.*", "task_space", "ports.*.owner", "ports.*.frame", "ports.*.kind", "ports.*.capacity", "ports.*.size", "ports.*.direction", "ports.*.accepts", "ports.*.pose",
              "ports.*.open_when.*", "ontology"],
     "state": ["module", "items.*.class", "items.*.component", "items.*.contents", "items.*.on",
-              "items.*.at", "items.*.carried_by", "items.*.pose", "ports.*.open", "ports.*.holds"],
+              "items.*.at", "items.*.carried_by", "items.*.pose", "items.*.origin", "items.*.component_yaw", "items.*.part_of", "ports.*.open", "ports.*.holds"],
 }
 
 

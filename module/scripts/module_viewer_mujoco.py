@@ -56,15 +56,21 @@ class Check:
 
 
 class Choice:
-    """Label on the left half, one box per option on the right half."""
+    """Label on the left (label_frac of the row), one box per option on the right. display: {option: shown text}
+    for options too long for their box (the value itself stays the same), or a function option -> shown text
+    (e.g. a box that shows a live value)."""
 
-    def __init__(self, label, options, get, set_):
+    def __init__(self, label, options, get, set_, label_frac=0.5, display=None):
         self.label, self.options, self.get, self.set = label, list(options), get, set_
+        self.label_frac, self.display = label_frac, (display if callable(display) else dict(display or {}))
+
+    def shown(self, opt):
+        return str(safe(lambda: self.display(opt), opt)) if callable(self.display) else self.display.get(opt, opt)
 
     def click(self, frac):
-        if frac < 0.5 or not self.options:
+        if frac < self.label_frac or not self.options:
             return
-        i = int((frac - 0.5) / 0.5 * len(self.options))
+        i = int((frac - self.label_frac) / (1 - self.label_frac) * len(self.options))
         self.set(self.options[min(i, len(self.options) - 1)])
 
 
@@ -168,16 +174,18 @@ class PanelRenderer:
                 mujoco.mjr_label(r, font, shown_t, *(ACTIVE if on else ITEM), 1.0, *TEXT, con)
                 note_cut(r, shown_t, it.label)
             elif isinstance(it, Choice):
-                lw = r.width // 2
-                shown_t = fit(con, it.label, lw - 14)
+                lw = int(r.width * it.label_frac)
+                label = safe(it.label) if callable(it.label) else it.label  # a function: e.g. the knob's live value
+                shown_t = fit(con, label, lw - 14)
                 text_in(con, mujoco.MjrRect(r.left, r.bottom, lw - 2, r.height), shown_t, TEXT, BG, 6 * scale)
-                note_cut(r, shown_t, it.label)
+                note_cut(r, shown_t, label)
                 n = max(len(it.options), 1)
                 ow = (r.width - lw) // n
                 cur = safe(it.get, None)
                 for i, opt in enumerate(it.options):
                     mujoco.mjr_label(mujoco.MjrRect(r.left + lw + i * ow, r.bottom, ow - 2, r.height), font,
-                                     fit(con, opt, ow - 8), *(ACTIVE if opt == cur else ITEM), 1.0, *TEXT, con)
+                                     fit(con, it.shown(opt), ow - 8), *(ACTIVE if opt == cur else ITEM),
+                                     1.0, *TEXT, con)
             elif isinstance(it, Info):
                 val = safe(it.get)
                 text, col = val if isinstance(val, tuple) else (val, TEXT)

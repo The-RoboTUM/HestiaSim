@@ -30,7 +30,8 @@ if not os.path.isdir(MODULE_SCRIPTS):  # e.g. a sparse checkout with only compon
     sys.exit("module/ is missing in this checkout; the kitchen preview needs it: git sparse-checkout add module")
 sys.path.insert(0, MODULE_SCRIPTS)
 import u_layout  # noqa: E402  (this scene's pure-Python layout)
-import module_lib as ml  # noqa: E402
+import module_rules as mr  # noqa: E402
+import module_view as vw  # noqa: E402
 import module_viewer_mujoco as mv  # noqa: E402
 import preview_module as pm  # noqa: E402  (module parts, markers, state handling)
 import mujoco  # noqa: E402
@@ -45,7 +46,7 @@ TABLE_STL = os.path.join(REPO, "components", "aluprofil_table", f"alu_table_{u_l
 def load_scene(path=SCENE_FILE):
     """(modules, components) from a scene file (default scene.yaml): lists of placement entries."""
     with open(path) as f:
-        sc = yaml.load(f, Loader=ml.Yaml12Loader) or {}
+        sc = yaml.load(f, Loader=mr.Yaml12Loader) or {}
     return list(sc.get("modules") or []), list(sc.get("components") or [])
 
 
@@ -67,7 +68,7 @@ def module_frame(m, entry, places):
     x, y, yaw = place(entry, places)
     members = m["desc"].get("members") or {}
     zmin = min([mem["pose"][2] for mem in members.values() if "pose" in (mem or {})] + [0.0])
-    return ml.Frame(x, y, on_height(entry) - zmin, yaw)
+    return mr.Frame(x, y, on_height(entry) + mr.frame_height(m) - zmin, yaw)  # raised_by: the board's 19 mm
 
 
 def component_parts(components, places, notes):
@@ -77,8 +78,8 @@ def component_parts(components, places, notes):
     for i, entry in enumerate(components):
         comp = entry.get("component")
         name = entry.get("name") or f"{comp} #{i + 1}"
-        if comp not in ml.COMPONENTS or not os.path.isfile(ml.component_file(comp) or ""):
-            notes.append(f"component '{name}': '{comp}' not found (add it to module_lib.COMPONENTS)")
+        if comp not in mr.COMPONENTS or not os.path.isfile(mr.component_file(comp) or ""):
+            notes.append(f"component '{name}': '{comp}' not found (add it to module_rules.COMPONENTS)")
             continue
         try:
             x, y, yaw = place(entry, places)
@@ -117,7 +118,7 @@ def build(args):
     notes, entries, parts_list = [], [], []
     for entry in modules:
         name = entry.get("module")
-        if not name or not os.path.isfile(os.path.join(ml.MODULE_ROOT, str(name), f"{name}.module.yaml")):
+        if not name or not os.path.isfile(os.path.join(mr.MODULE_ROOT, str(name), f"{name}.module.yaml")):
             notes.append(f"module '{name}': no module/{name}/{name}.module.yaml, skipped")
             continue
         m = pm.load_with_overrides(name)
@@ -164,10 +165,10 @@ def home_camera(cam):
 def go_to(cam, c):
     """Same isometric view as preview_module.py, at this module's place in the kitchen."""
     members = c["m"]["desc"].get("members") or {}
-    focus = next((mem["pose"][:3] for mem in members.values() if mem.get("class") != "surface" and "pose" in mem),
+    focus = next((mr.component_pose(mem)[:3] for mem in members.values() if mem.get("class") != "surface" and "pose" in mem),
                  (0, 0, 0))
     cam.lookat[:] = c["fr"].point(focus) + (0, 0, 0.12)
-    cam.distance, cam.azimuth, cam.elevation = 1.35, c["fr"].yaw + 225, -35.26
+    cam.distance, cam.azimuth, cam.elevation = 1.35, c["fr"].yaw + 45, -35.26  # = home_camera of preview_module
 
 
 # ---------------------------------------------------------------- panels
@@ -195,18 +196,16 @@ def panel_items(k, win):
         m = c["m"]
         items.append(mv.Section(m["name"]))
         items.append(mv.Buttons([(f"Go to {m['name']}", lambda c=c: focus(k, win, c))]))
-        for p in mv.safe(lambda: ml.port_names(m), []):
-            items.append(mv.Info(f"port {p}", lambda p=p, m=m: (lambda t, o: (t, ml.COL["open"][:3] if o else ml.COL["closed"][:3]))(
-                *ml.port_status(m, p))))
-        for i in mv.safe(lambda: ml.item_names(m), []):
-            items.append(mv.Info(f"item {i}", lambda i=i, m=m: f"{ml.item_rows(m, i)[0]}, {ml.item_where(m, i, with_module=False)}"))
-        for mname, key, vals in mv.safe(lambda: ml.switchable_states(m["desc"]), []):
-            label = f"{mname}.{key}" + (" (mock)" if pm.is_arm(c, mname, key) else "")
-            items.append(mv.Choice(label, vals, lambda mn=mname, kk=key, m=m: ml.current(m["state"], mn, kk),
-                                   lambda val, mn=mname, kk=key, c=c: pm.set_state(c, mn, kk, val)))
-        rows = mv.safe(lambda: ml.plan_rows(m), [])
+        for p in mv.safe(lambda: vw.port_names(m), []):
+            items.append(mv.Info(f"port {p}", lambda p=p, m=m: (lambda t, o: (t, vw.COL["open"][:3] if o else vw.COL["closed"][:3]))(
+                *vw.port_status(m, p))))
+        for i in mv.safe(lambda: vw.item_names(m), []):
+            items.append(mv.Info(f"item {i}", lambda i=i, m=m: f"{vw.item_rows(m, i)[0]}, {vw.item_where(m, i, with_module=False)}"))
+        for mname, key, vals in mv.safe(lambda: mr.switchable_states(m["desc"]), []):
+            items.append(pm.state_choice(c, m, mname, key, vals))  # same rows as preview_module (knob: < >)
+        rows = mv.safe(lambda: vw.plan_rows(m), [])
         if rows:
-            items.append(mv.Info("plan", lambda m=m: "; ".join(ml.plan_rows(m))))
+            items.append(mv.Info("plan", lambda m=m: "; ".join(vw.plan_rows(m))))
     return items
 
 
@@ -240,7 +239,7 @@ def monitor_items(k):
         return pm.monitor_items(k["focus"])
     items = [mv.Title("State monitor  (* = changed)")]
     for c in k["ctxs"]:
-        for title, rows in mv.safe(lambda: ml.state_groups(c["m"]), []):
+        for title, rows in mv.safe(lambda: vw.state_groups(c["m"]), []):
             items.append(mv.Section(f"{c['m']['name']}: {title} ({len(rows)})"))
             for path, val, changed in rows:
                 items.append(mv.Info(path, (lambda v=val, ch=changed: (v + "  *", mv.ACTIVE_TEXT) if ch else v),

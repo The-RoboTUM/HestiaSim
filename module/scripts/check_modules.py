@@ -1,4 +1,4 @@
-"""Load every module in HestiaSim/module and list the problems module_lib.check() finds. Exit code 1 if any.
+"""Load every module in HestiaSim/module and list the problems module_rules.check() finds. Exit code 1 if any.
 
     cd module/scripts
     uv run --no-project --with pyyaml --with numpy python check_modules.py            # all modules
@@ -7,14 +7,14 @@
 
 import sys
 
-import module_lib as ml
+import module_rules as mr
 
 
 def main():
-    names = sys.argv[1:] or ml.module_names()
+    names = sys.argv[1:] or mr.module_names()
     total = 0
     for name in names:
-        m = ml.load_module(name)
+        m = mr.load_module(name)
         print(f"{name}: {len(m['problems'])} problem(s)")
         for p in m["problems"]:
             print("  -", p)

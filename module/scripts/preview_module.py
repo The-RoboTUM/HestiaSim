@@ -8,7 +8,7 @@ component meshes in components/. Dependencies: mujoco, pyyaml (numpy and glfw co
 
 Window (module_viewer_mujoco.py, our own MuJoCo window): Tab opens / closes the left panel with the module's controls:
     View     markers (task space, ports, items, labels), frame (members turn see-through)
-    Members  one row per state the YAML lists (e.g. mixer.power off | on, mixer.arm closed | open)
+    Members  one row per state the YAML lists (e.g. mixer.knob O | snail | 1-5 | M, mixer.mixer_top closed | open)
     Ports    open / closed (from open_when), accepts    Items, Module (task space, homes, features, keep_out), Plan
     Reload YAML, Camera, Reset (start state)
 Mouse: left drag = rotate, right drag = move, scroll = zoom. Backspace = back to the start state. Esc = close.
@@ -24,7 +24,6 @@ import collections
 import copy
 import math
 import os
-import re
 import struct
 import sys
 import time
@@ -34,28 +33,20 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import module_viewer_mujoco as mv  # noqa: E402
-import module_lib as ml  # noqa: E402
+import module_rules as mr  # noqa: E402
+import module_view as vw  # noqa: E402
 import mujoco  # noqa: E402
 
-# MOCK arm for "mixer v2": in the mixer frame with z = 0 at its bottom, +x = front, metres. Read off the mixer's
-# collision boxes in training/.../kitchen_pour/layout.py: arm = head above the column + everything above the bowl rim
-# in front of the column; hinge along the mixer's y axis at the middle of the column top (GUESS).
-MOCK_ARM = dict(component="mixer v2", part="arm", head_z=0.285, lid_z=0.222, column_front_x=-0.125,
-                hinge=(-0.21, 0.285))
+# MOCK arm: which part swings, and its angles per state, come from the module YAML (the part with a `hinge:` entry).
+# Only the mesh cut lives here, because the YAML holds no geometry for it. For "mixer v2": in the mixer frame with
+# z = 0 at its bottom, +x = front, metres. Read off the mixer's collision boxes in training/.../kitchen_pour/layout.py:
+# swinging piece = head above the column + everything above the bowl rim in front of the column; hinge along the
+# mixer's y axis at the middle of the column top (GUESS).
+MOCK_ARM = dict(component="mixer v2", head_z=0.285, lid_z=0.222, column_front_x=-0.125, hinge=(-0.21, 0.285))
 
 
 # ---------------------------------------------------------------- meshes (no trimesh: plain numpy)
-def read_stl(path):
-    """Triangles (n, 3, 3) from a binary or ASCII STL."""
-    with open(path, "rb") as f:
-        raw = f.read()
-    if len(raw) >= 84:
-        n = struct.unpack("<I", raw[80:84])[0]
-        if len(raw) == 84 + 50 * n:  # binary
-            rec = np.frombuffer(raw[84:], dtype=np.dtype([("n", "<f4", 3), ("v", "<f4", (3, 3)), ("a", "<u2")]))
-            return rec["v"].astype(float)
-    nums = re.findall(rb"vertex\s+(\S+)\s+(\S+)\s+(\S+)", raw)
-    return np.array(nums, dtype=float).reshape(-1, 3, 3)
+read_stl = mr.read_stl  # STL reading lives in module_rules (also used for member frames); kept here for preview_kitchen
 
 
 def stl_bytes(tris):
@@ -66,18 +57,19 @@ def stl_bytes(tris):
     return b"\0" * 80 + struct.pack("<I", len(tris)) + rec.tobytes()
 
 
-def component_tris(name):
-    """Triangles in metres, origin where the module README puts it (bottom of the object)."""
-    c = ml.COMPONENTS[name]
-    return read_stl(ml.component_file(name)) * c["scale"] + np.array([0.0, 0.0, c["lift"]])
+component_tris = mr.component_tris
 
 
 def mock_arm_member(m):
+    """(member, part, hinge angles) of the first part with a `hinge:` entry on a member whose mesh can be cut,
+    else (None, None, None). The part name is whatever the YAML calls it."""
     for mname, mem in (m["desc"].get("members") or {}).items():
-        part = (mem.get("parts") or {}).get(MOCK_ARM["part"])
-        if mem.get("component") == MOCK_ARM["component"] and part and "hinge" in part:
-            return mname, part["hinge"]
-    return None, None
+        if mem.get("component") != MOCK_ARM["component"]:
+            continue
+        for pname, part in (mem.get("parts") or {}).items():
+            if isinstance(part, dict) and isinstance(part.get("hinge"), dict):
+                return mname, pname, part["hinge"]
+    return None, None, None
 
 
 def split_arm(tris):
@@ -97,9 +89,9 @@ def _quat_yaw(deg):
     return (math.cos(h), 0.0, 0.0, math.sin(h))
 
 
-def load_with_overrides(name, overrides=()):
+def load_with_overrides(name, overrides=(), state_path=None):
     """Load a module and apply `member.state=value` overrides (e.g. from --set)."""
-    m = ml.load_module(name)
+    m = mr.load_module(name, state_path)
     for kv in overrides:
         key, val = kv.split("=", 1)
         mname, k = key.split(".", 1)
@@ -113,9 +105,9 @@ def module_parts(m, fr, prefix="", mock_arm=True):
     desc, state = m["desc"], m["state"]
     members = desc.get("members") or {}
     out = dict(assets={}, meshes=[], world=[], actuators=[], member_boxes={}, item_boxes={}, see_through=[],
-               arm_member=None, hinge=None, prefix=prefix)
-    arm_member, hinge = mock_arm_member(m) if mock_arm else (None, None)
-    out["arm_member"], out["hinge"] = arm_member, hinge
+               arm_member=None, arm_part=None, hinge=None, prefix=prefix)
+    arm_member, arm_part, hinge = mock_arm_member(m) if mock_arm else (None, None, None)
+    out["arm_member"], out["arm_part"], out["hinge"] = arm_member, arm_part, hinge
 
     def add_mesh(name, tris):
         out["assets"][f"{name}.stl"] = stl_bytes(tris)
@@ -123,24 +115,29 @@ def module_parts(m, fr, prefix="", mock_arm=True):
 
     for mname, mem in members.items():
         comp = mem.get("component")
-        if comp not in ml.COMPONENTS or "pose" not in mem:
+        if comp not in mr.COMPONENTS or "pose" not in mem:
             continue
         tris = component_tris(comp)
         if mem.get("class") != "surface":  # bounds for the member box (description pose: mock arm closed)
             flat = tris.reshape(-1, 3)
             out["member_boxes"][mname] = (flat.min(axis=0), flat.max(axis=0))
-        x, y, z, yaw = mem["pose"]
+        x, y, z, yaw = mr.component_pose(mem)  # mesh origin; the member frame may sit elsewhere (`origin:`)
         wp, wyaw = fr.point((x, y, z)), fr.yaw + yaw
         rgba = "0.78 0.78 0.75 1" if mem.get("class") == "surface" else "0.85 0.85 0.88 1"  # board toned down (glare)
         g = f"{prefix}{mname}"
         if mem.get("class") != "surface":
             out["see_through"].append(g)
+        for pm_, pn, _ in vw.part_bodies(m):  # parts with a mesh of their own are drawn as moving bodies, not here
+            cut = vw.PART_IN_MESH.get((comp, pn)) if pm_ == mname else None
+            if cut:
+                c = tris.mean(axis=1)
+                tris = tris[~np.all((c > cut["lo"]) & (c < cut["hi"]), axis=1)]
         if mname == arm_member:
             base, arm = split_arm(tris)
             add_mesh(g, base)
             add_mesh(f"{g}_arm", arm)
             hx, hz = MOCK_ARM["hinge"]
-            hp = wp + ml.rot_z(wyaw) @ np.array([hx, 0.0, hz])
+            hp = wp + mr.rot_z(wyaw) @ np.array([hx, 0.0, hz])
             hi = math.radians(max(hinge.values()))
             out["world"].append(
                 f'<body name="{g}_arm" pos="{_f(hp)}" quat="{_f(_quat_yaw(wyaw))}" gravcomp="1">'
@@ -154,18 +151,40 @@ def module_parts(m, fr, prefix="", mock_arm=True):
         out["world"].append(f'<geom name="{g}" type="mesh" mesh="{g}" pos="{_f(wp)}" quat="{_f(_quat_yaw(wyaw))}" '
                             f'rgba="{rgba}" contype="0" conaffinity="0"/>')
 
+    out["part_bodies"] = []
+    for mname, pname, comp in vw.part_bodies(m):  # e.g. the bowl: a mocap body, moved by sync_parts()
+        g = f"{prefix}part_{mname}_{pname}"
+        tris = component_tris(comp)
+        add_mesh(g, tris)
+        flat = tris.reshape(-1, 3)
+        out["item_boxes"][pname] = (flat.min(axis=0), flat.max(axis=0))  # used while it is an item (named like the part)
+        out["world"].append(f'<body name="{g}" mocap="true"><geom name="{g}" type="mesh" mesh="{g}" '
+                            f'rgba="0.86 0.86 0.90 1" contype="0" conaffinity="0"/></body>')
+        out["part_bodies"].append((mname, pname, g))
+
+    b, helper = mr.boundary(m), mr._get(desc, "boundary", "shown_as")
+    if b and helper in mr.COMPONENTS and os.path.isfile(mr.component_file(helper)):  # display only (the board)
+        g = f"{prefix}boundary_{helper.replace(' ', '_')}"
+        add_mesh(g, component_tris(helper))
+        wp = fr.point((b["centre"][0], b["centre"][1], -mr.frame_height(m)))  # its bottom centre on the table
+        out["world"].append(f'<geom name="{g}" type="mesh" mesh="{g}" pos="{_f(wp)}" quat="{_f(_quat_yaw(fr.yaw))}" '
+                            f'rgba="0.78 0.78 0.75 1" contype="0" conaffinity="0"/>')
+
     for iname, item in (state.get("items") or {}).items():
         comp = item.get("component")
-        if comp not in ml.COMPONENTS or "pose" not in item:
+        if comp not in mr.COMPONENTS or "pose" not in item or item.get("part_of"):  # part_of: drawn as a part body
             continue
         tris = component_tris(comp)
         flat = tris.reshape(-1, 3)
         out["item_boxes"][iname] = (flat.min(axis=0), flat.max(axis=0))
         g = f"{prefix}item_{iname}"
         add_mesh(g, tris)
-        x, y, z, yaw = item["pose"]
-        out["world"].append(f'<geom name="{g}" type="mesh" mesh="{g}" pos="{_f(fr.point((x, y, z)))}" '
-                            f'quat="{_f(_quat_yaw(fr.yaw + yaw))}" rgba="0.30 0.55 0.85 1" contype="0" conaffinity="0"/>')
+        x, y, z, yaw = mr.component_pose(item)  # mesh origin; the item frame may be its corner (`origin:`)
+        # a mocap body, so the mesh follows the live state (sync_parts), e.g. when the Panda takes the container
+        out["world"].append(f'<body name="{g}" mocap="true" pos="{_f(fr.point((x, y, z)))}" '
+                            f'quat="{_f(_quat_yaw(fr.yaw + yaw))}"><geom name="{g}" type="mesh" mesh="{g}" '
+                            f'rgba="0.30 0.55 0.85 1" contype="0" conaffinity="0"/></body>')
+        out.setdefault("item_bodies", []).append((iname, g))
     return out
 
 
@@ -206,22 +225,25 @@ def module_ctx(m, fr, parts, model, data, view, args=None):
     """Context of one module inside a compiled scene (what the panel, markers and state functions use)."""
     p = parts["prefix"]
     ctx = dict(m=m, fr=fr, model=model, data=data, item_boxes=parts["item_boxes"], member_boxes=parts["member_boxes"],
-               arm_member=parts["arm_member"], hinge=parts["hinge"], args=args,
+               arm_member=parts["arm_member"], arm_part=parts["arm_part"], hinge=parts["hinge"], args=args,
                see_through=[model.geom(g).id for g in parts["see_through"]], frame_shown=None, view=view,
                start_state=copy.deepcopy(m["state"]))
     if parts["arm_member"]:
         ctx["arm_act"] = model.actuator(f"{p}{parts['arm_member']}.arm").id
         ctx["arm_qadr"] = model.jnt_qposadr[model.joint(f"{p}{parts['arm_member']}_arm_hinge").id]
+    ctx["part_bodies"] = [(mn, pn, model.body(g).mocapid[0]) for mn, pn, g in parts.get("part_bodies", [])]
+    ctx["item_bodies"] = [(i, model.body(g).mocapid[0]) for i, g in parts.get("item_bodies", [])]
     sync_arm(ctx, snap=True)
+    sync_parts(ctx)
     set_see_through(ctx, True)
     return ctx
 
 
 def build(args):
-    m = load_with_overrides(args.module, args.set)
+    m = load_with_overrides(args.module, args.set, args.state)
     members = m["desc"].get("members") or {}
     zmin = min([mem["pose"][2] for mem in members.values() if "pose" in mem] + [0.0])
-    fr = ml.Frame(0.0, 0.0, -zmin, 0.0)  # the lowest member rests on the floor; frame axes = world axes
+    fr = mr.Frame(0.0, 0.0, mr.frame_height(m) - zmin, 0.0)  # module alone: the floor stands for the table; frame = world
     parts = module_parts(m, fr, "", args.mock_arm)
     xml, assets = scene_xml(m["name"], [parts])
     model = mujoco.MjModel.from_xml_string(xml, assets)
@@ -231,19 +253,98 @@ def build(args):
 
 # ---------------------------------------------------------------- state
 def is_arm(ctx, mname, key):
-    return mname == ctx["arm_member"] and key == MOCK_ARM["part"]
+    return mname == ctx["arm_member"] and key == ctx["arm_part"]
 
 
 def sync_arm(ctx, snap=False):
     """Mock arm motor target = the arm state (snap: put the joint there at once)."""
     if not ctx["arm_member"]:
         return
-    val = ml.current(ctx["m"]["state"], ctx["arm_member"], MOCK_ARM["part"])
+    val = mr.current(ctx["m"]["state"], ctx["arm_member"], ctx["arm_part"])
     target = math.radians(ctx["hinge"].get(val, 0))
     ctx["data"].ctrl[ctx["arm_act"]] = target
     if snap:
         ctx["data"].qpos[ctx["arm_qadr"]] = target
     mujoco.mj_forward(ctx["model"], ctx["data"])
+
+
+def sync_parts(ctx):
+    """Put each part body (e.g. the bowl) and item body (e.g. the container) where the live state says."""
+    for iname, mid in ctx.get("item_bodies", []):
+        item = (ctx["m"]["state"].get("items") or {}).get(iname)
+        if item and "pose" in item:
+            pose = mr.component_pose(item)
+            ctx["data"].mocap_pos[mid] = ctx["fr"].point(pose[:3])
+            ctx["data"].mocap_quat[mid] = _quat_yaw(ctx["fr"].yaw + pose[3])
+    for mname, pname, mid in ctx.get("part_bodies", []):
+        pose = mv.safe(lambda: vw.part_mesh_pose(ctx["m"], mname, pname), None)
+        if pose is None:
+            continue
+        ctx["data"].mocap_pos[mid] = ctx["fr"].point(pose[:3])
+        ctx["data"].mocap_quat[mid] = _quat_yaw(ctx["fr"].yaw + pose[3])
+    mujoco.mj_forward(ctx["model"], ctx["data"])
+
+
+# Panel only: shorter texts for state values in rows with many buttons (the YAML value stays the same).
+SHORT_VALUES = {"snail": "@"}   # the knob's slow fold-in position; @ looks like a snail
+
+
+# Demo poses for a part with a home (module frame): the viewer reports them through mr.place_part(), which decides
+# part / item by the tolerance in the module file. ("rel", offset from the home) or ("abs", pose).
+# "pouring": the bowl held by the Panda 18 cm above the container's bottom centre (the container is 7 cm high), to
+# pour into it; then back home. Leaving the home makes it an item at once; the pickup zone is not involved (it only
+# matters for handing items to / from another module).
+PART_MOVES = {"home": (("rel", (0, 0, 0)), None), "+5 mm": (("rel", (0.005, 0, 0)), None),
+              "pouring": (("above", ("container", 0.18)), ("carried_by", "panda"))}
+# Items that start at a port: put back there, or taken away by the Panda (lifted 30 cm, out of the zone).
+ITEM_MOVES = ("in zone", "taken by Panda")
+
+
+def move_part(ctx, mname, pname, label):
+    m = ctx["m"]
+    mem, part = m["desc"]["members"][mname], m["desc"]["members"][mname]["parts"][pname]
+    hx, hy, hz, hyaw = mr.in_member_frame(mem, part["home"])
+    (kind, v), holder = PART_MOVES[label]
+    if kind == "above":  # above an item's mesh origin (its bottom centre)
+        target, dz = v
+        if target not in (m["state"].get("items") or {}):
+            log_event(ctx, f"{mname}.{pname}: {label} refused, no item `{target}`")
+            return
+        cx, cy, cz, _ = mr.component_pose(m["state"]["items"][target])
+        pose = [cx, cy, cz + dz, hyaw]
+    else:
+        pose = [hx + v[0], hy + v[1], hz + v[2], hyaw]
+    before = "item" if mr.parts_away(m).get((mname, pname)) else "part"
+    now, dist, _, why = mr.place_part(m, f"{mname}.{pname}", pose, holder)
+    if now == "blocked":
+        log_event(ctx, f"{mname}.{pname}: {label} refused, {why}")
+        print(f"[INFO] {mname}.{pname}: {label} refused ({why})")
+        return
+    ctx.setdefault("part_moves", {})[(mname, pname)] = label
+    log_event(ctx, f"{mname}.{pname}: {label} ({dist * 1000:.0f} mm from home) -> {now}"
+                   + (f" (was {before})" if now != before else ""))
+    sync_parts(ctx)
+
+
+def start_port_items(ctx):
+    """[(item, port, start pose)] for items that start at a port with a capacity (e.g. the container)."""
+    start = (ctx.get("start_state") or {}).get("items") or {}
+    ports = ctx["m"]["desc"].get("ports") or {}
+    return [(i, it["at"], it["pose"]) for i, it in start.items()
+            if it.get("at") in ports and "capacity" in ports[it["at"]] and "pose" in it and not it.get("part_of")]
+
+
+def move_start_item(ctx, iname, port, start_pose, label):
+    x, y, z, yaw = start_pose
+    pose, holder = ((start_pose, ("at", port)) if label == "in zone"
+                    else ([x, y, z + 0.30, yaw], ("carried_by", "panda")))
+    now, why = mr.move_item(ctx["m"], iname, pose, holder)
+    if now == "blocked":
+        log_event(ctx, f"{iname}: {label} refused, {why}")
+        print(f"[INFO] {iname}: {label} refused ({why})")
+        return
+    log_event(ctx, f"{iname}: {label}")
+    sync_parts(ctx)
 
 
 def log_event(ctx, text):
@@ -252,19 +353,56 @@ def log_event(ctx, text):
 
 
 def set_state(ctx, mname, key, val):
-    old = ml.current(ctx["m"]["state"], mname, key)
-    ctx["m"]["state"].setdefault("members", {}).setdefault(mname, {})[key] = val
+    old = mr.current(ctx["m"]["state"], mname, key)
+    before = dict((ctx["m"]["state"].get("members") or {}).get(mname) or {})
+    ok, why = mr.change_state(ctx["m"], mname, key, val)  # the module file's rules (knob steps, enter_when, driven_by)
+    if not ok:
+        log_event(ctx, f"{mname}.{key}: {old} -> {val} refused, {why}")
+        print(f"[INFO] {mname}.{key}: {val} refused ({why})")
+        return
     if old != val:
-        log_event(ctx, f"{mname}.{key}: {old} -> {val}")
-    if is_arm(ctx, mname, key):
-        sync_arm(ctx)
+        held = " (only while held: springs back when let go)" if val in mr.momentary(ctx["m"]["desc"], mname, key) else ""
+        log_event(ctx, f"{mname}.{key}: {old} -> {val}{held}")
+    after = (ctx["m"]["state"].get("members") or {}).get(mname) or {}
+    for k2, v2 in after.items():  # states that moved along (driven_by), e.g. mixer_top with the lever
+        if k2 != key and before.get(k2) != v2:
+            log_event(ctx, f"  {mname}.{k2}: {before.get(k2)} -> {v2} (moves with {key})")
+    sync_arm(ctx)  # the mock head follows mixer_top, whichever state moved it
     print(f"[INFO] {mname}.{key} = {val}")
+
+
+def state_choice(ctx, m, mname, key, vals):
+    """Panel row for one state. A knob (`kind: knob`) gets  <  value  >  (one step left / right, the current position
+    in the middle); other states get one button per value."""
+    if mr._get(m["desc"], "members", mname, "features", key, "kind") == "knob":
+        def step(opt, mn=mname, k=key):
+            if opt == "value":  # the middle box only shows the position
+                return
+            nxt = mr.turn(m, mn, k, -1 if opt == "<" else 1)
+            if nxt is None:
+                log_event(ctx, f"{mn}.{k}: already at the end of the ring")
+            else:
+                set_state(ctx, mn, k, nxt)
+
+        def shown(opt, mn=mname, k=key):
+            if opt != "value":
+                return opt
+            cur = str(mr.current(m["state"], mn, k))
+            return SHORT_VALUES.get(cur, cur)
+        return mv.Choice(f"{mname}.{key}", ["<", "value", ">"], lambda: "value", step, display=shown)
+    label = f"{mname}.{key}" + (" (mock)" if is_arm(ctx, mname, key) else "")
+    many = len(vals) > 4  # many values: narrower label, short texts
+    return mv.Choice(label, vals, lambda mn=mname, k=key: mr.current(m["state"], mn, k),
+                     lambda val, mn=mname, k=key: set_state(ctx, mn, k, val),
+                     label_frac=0.3 if many else 0.5, display=SHORT_VALUES if many else None)
 
 
 def reset_state(ctx):
     ctx["m"]["state"] = copy.deepcopy(ctx["start_state"])
+    ctx.pop("part_moves", None)
     log_event(ctx, "reset to the start state")
     sync_arm(ctx, snap=True)
+    sync_parts(ctx)
 
 
 def set_see_through(ctx, on):  # members see-through while the frame is shown (the origin is under them)
@@ -306,18 +444,19 @@ def draw(scn, marks):
 
 
 def module_mtime(name):
-    folder = os.path.join(ml.MODULE_ROOT, name)
+    folder = os.path.join(mr.MODULE_ROOT, name)
     return max(os.path.getmtime(os.path.join(folder, f)) for f in os.listdir(folder) if f.endswith(".yaml"))
 
 
 def reload_module(ctx):
     """Re-read the YAML. A broken file keeps the last good version (and says so) instead of crashing."""
     try:
-        fresh = ml.load_module(ctx["m"]["name"])
+        fresh = mr.load_module(ctx["m"]["name"], getattr(ctx.get("args"), "state", "") or None)
     except Exception as e:  # noqa: BLE001  (half-edited YAML, unknown structure, ...)
         print(f"[WARN] could not reload {ctx['m']['name']}: {type(e).__name__}: {e} (keeping the last good version)")
         return
     ctx["m"].update(desc=fresh["desc"], plan=fresh["plan"], problems=fresh["problems"])
+    sync_parts(ctx)  # a changed home moves the part body at once
     ctx["rebuild_panel"] = True
     log_event(ctx, "reloaded the YAML")
     print(f"[INFO] reloaded {ctx['m']['name']} (meshes keep their places)")
@@ -325,14 +464,14 @@ def reload_module(ctx):
 
 def home_camera(ctx, cam):
     members = ctx["m"]["desc"].get("members") or {}
-    focus = next((mem["pose"][:3] for mem in members.values() if mem.get("class") != "surface" and "pose" in mem),
+    focus = next((mr.component_pose(mem)[:3] for mem in members.values() if mem.get("class") != "surface" and "pose" in mem),
                  (0, 0, 0))
     cam.lookat[:] = ctx["fr"].point(focus) + (0, 0, 0.12)
-    # Isometric start view (Jeffrey, 2026-12-03, from his screenshot): azimuth 225 deg = looking along module
-    # (-x, -y), so +x and +y both point towards the viewer (x to the lower left, y to the lower right); elevation
-    # -35.26 deg = the true isometric angle atan(1/sqrt(2)). In the U layout (station +x = south, +y = east) the
-    # camera stands at the station's south-east corner and looks north-west.
-    cam.distance, cam.azimuth, cam.elevation = 1.35, 225, -35.26
+    # Isometric start view (Jeffrey, 2026-12-03, from his screenshot; turned with the frame 2026-12-06): azimuth 45 deg
+    # = looking along module (+x, +y), so station_origin is in front (x to the lower right, y to the lower left);
+    # elevation -35.26 deg = the true isometric angle atan(1/sqrt(2)). In the U layout (station +x = north,
+    # +y = west) the camera stands at the station's south-east corner, inside the U, and looks north-west.
+    cam.distance, cam.azimuth, cam.elevation = 1.35, 45, -35.26
 
 
 HELP = ("Tab\nShift+Tab\nmouse", "panel on / off\nstate monitor on / off\nleft = rotate, right = move, scroll = zoom")
@@ -341,7 +480,7 @@ HELP = ("Tab\nShift+Tab\nmouse", "panel on / off\nstate monitor on / off\nleft =
 def panel_items(ctx, cam_reset):
     """The Tab panel: everything the module files say, in sections that fold (click the header)."""
     m, v = ctx["m"], ctx["view"]
-    col_open, col_closed = ml.COL["open"][:3], ml.COL["closed"][:3]
+    col_open, col_closed = vw.COL["open"][:3], vw.COL["closed"][:3]
 
     def toggle(key, label):
         return mv.Check(label, lambda: v[key], lambda on: v.__setitem__(key, on))
@@ -352,35 +491,45 @@ def panel_items(ctx, cam_reset):
              toggle("frame", f"frame {m['desc'].get('frame', '')}")]
 
     items.append(mv.Section("Members"))
-    for mname, key, vals in mv.safe(lambda: ml.switchable_states(m["desc"]), []):
-        label = f"{mname}.{key}" + (" (mock)" if is_arm(ctx, mname, key) else "")
-        items.append(mv.Choice(label, vals, lambda mn=mname, k=key: ml.current(m["state"], mn, k),
-                               lambda val, mn=mname, k=key: set_state(ctx, mn, k, val)))
+    for mname, key, vals in mv.safe(lambda: mr.switchable_states(m["desc"]), []):
+        items.append(state_choice(ctx, m, mname, key, vals))
+
+    for mname, pname, _ in ctx.get("part_bodies", []):  # parts with a home: report a pose, the rule decides
+        items.append(mv.Choice(f"{mname}.{pname} at", list(PART_MOVES),
+                               lambda mn=mname, pn=pname: ctx.get("part_moves", {}).get(
+                                   (mn, pn), "pouring" if mr.parts_away(m).get((mn, pn)) else "home"),
+                               lambda val, mn=mname, pn=pname: move_part(ctx, mn, pn, val)))
+
+    for iname, port, pose in start_port_items(ctx):  # items handed over at a port: in it, or taken away
+        items.append(mv.Choice(iname, list(ITEM_MOVES),
+                               lambda i=iname, p=port: "in zone" if (m["state"].get("items") or {}).get(i, {}).get("at") == p
+                               else "taken by Panda",
+                               lambda val, i=iname, p=port, ps=pose: move_start_item(ctx, i, p, ps, val)))
 
     items.append(mv.Section("Ports"))
-    for pname in mv.safe(lambda: ml.port_names(m), []):
-        items.append(mv.Info(pname, lambda p=pname: (lambda t, o: (t, col_open if o else col_closed))(*ml.port_status(m, p))))
-        for i, (label, _) in enumerate(mv.safe(lambda p=pname: ml.port_rows(m, p), [])):
-            items.append(mv.Info(label, lambda p=pname, i=i: ml.port_rows(m, p)[i][1], indent=True))
+    for pname in mv.safe(lambda: vw.port_names(m), []):
+        items.append(mv.Info(pname, lambda p=pname: (lambda t, o: (t, col_open if o else col_closed))(*vw.port_status(m, p))))
+        for i, (label, _) in enumerate(mv.safe(lambda p=pname: vw.port_rows(m, p), [])):
+            items.append(mv.Info(label, lambda p=pname, i=i: vw.port_rows(m, p)[i][1], indent=True))
 
     items.append(mv.Section("Items"))
-    for iname in mv.safe(lambda: ml.item_names(m), []):
-        items.append(mv.Info(iname, lambda i=iname: ml.item_rows(m, i)[0]))
-        for j, (label, _) in enumerate(mv.safe(lambda i=iname: ml.item_rows(m, i)[1], [])):
-            items.append(mv.Info(label, lambda i=iname, j=j: ml.item_rows(m, i)[1][j][1], indent=True))
+    for iname in mv.safe(lambda: vw.item_names(m), []):
+        items.append(mv.Info(iname, lambda i=iname: vw.item_rows(m, i)[0]))
+        for j, (label, _) in enumerate(mv.safe(lambda i=iname: vw.item_rows(m, i)[1], [])):
+            items.append(mv.Info(label, lambda i=iname, j=j: vw.item_rows(m, i)[1][j][1], indent=True))
 
     items.append(mv.Section("Module"))
-    for i, (label, _) in enumerate(mv.safe(lambda: ml.module_rows(m), [])):
-        items.append(mv.Info(label, lambda i=i: ml.module_rows(m)[i][1]))
+    for i, (label, _) in enumerate(mv.safe(lambda: vw.module_rows(m), [])):
+        items.append(mv.Info(label, lambda i=i: vw.module_rows(m)[i][1]))
 
     items.append(mv.Section("Plan"))
-    for i, _ in enumerate(mv.safe(lambda: ml.plan_rows(m), [])):
-        items.append(mv.Info(f"{i + 1}", lambda i=i: ml.plan_rows(m)[i], label_frac=0.1))
+    for i, _ in enumerate(mv.safe(lambda: vw.plan_rows(m), [])):
+        items.append(mv.Info(f"{i + 1}", lambda i=i: vw.plan_rows(m)[i], label_frac=0.1))
 
-    others = mv.safe(lambda: ml.other_fields(m), [])  # fields the viewer does not draw yet: shown so new YAML fields are visible at once
+    others = mv.safe(lambda: vw.other_fields(m), [])  # fields the viewer does not draw yet: shown so new YAML fields are visible at once
     items.append(mv.Section(f"Other fields in the module file ({len(others)})"))
     for i, (path, _) in enumerate(others):
-        items.append(mv.Info(path, lambda i=i: ml.other_fields(m)[i][1], label_frac=0.7))
+        items.append(mv.Info(path, lambda i=i: vw.other_fields(m)[i][1], label_frac=0.7))
 
     return items
 
@@ -388,8 +537,8 @@ def panel_items(ctx, cam_reset):
 def watch_ports(ctx):
     """Log port changes (they follow from the member states through open_when)."""
     m, prev = ctx["m"], ctx.setdefault("port_prev", {})
-    for p in mv.safe(lambda: ml.port_names(m), []):
-        now = mv.safe(lambda p=p: ml.port_open(m, p), None)
+    for p in mv.safe(lambda: vw.port_names(m), []):
+        now = mv.safe(lambda p=p: mr.port_open(m, p), None)
         if p in prev and prev[p] != now:
             log_event(ctx, f"port {p}: {'CLOSED' if now else 'OPEN'} -> {'OPEN' if now else 'CLOSED'}")
         prev[p] = now
@@ -400,7 +549,7 @@ def monitor_items(ctx):
     then recent events."""
     m = ctx["m"]
     items = [mv.Title("State monitor  (* = changed)")]
-    for title, rows in mv.safe(lambda: ml.state_groups(m), []):
+    for title, rows in mv.safe(lambda: vw.state_groups(m), []):
         items.append(mv.Section(f"{title} ({len(rows)})"))
         for path, val, changed in rows:
             items.append(mv.Info(path, (lambda v=val, c=changed: (v + "  *", mv.ACTIVE_TEXT) if c else v), label_frac=0.55))
@@ -418,7 +567,7 @@ def draw_markers(ctx, scn):
     v = ctx["view"]
     set_see_through(ctx, v["frame"])
     try:
-        marks = ml.markers(ctx["m"], ctx["fr"], ctx["item_boxes"], v["frame"], v["module_view"], v["boundary"],
+        marks = vw.markers(ctx["m"], ctx["fr"], ctx["item_boxes"], v["frame"], v["module_view"], v["boundary"],
                            ctx["member_boxes"])
     except Exception as e:  # noqa: BLE001  (a field the markers expect is missing or has another shape)
         if ctx.get("marker_error") != str(e):
@@ -476,9 +625,10 @@ def snapshot(ctx, path, panel=True):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("module", nargs="?", default="mixer_station",
-                   help=f"module folder in module/ ({', '.join(ml.module_names())})")
+                   help=f"module folder in module/ ({', '.join(mr.module_names())})")
     p.add_argument("--set", action="append", default=[], metavar="MEMBER.STATE=VALUE",
                    help="start with this state, e.g. mixer.arm=open")
+    p.add_argument("--state", default="", help="read the state from this file instead (e.g. a mock-up)")
     p.add_argument("--no-mock-arm", dest="mock_arm", action="store_false", help="mixer as one rigid mesh")
     p.add_argument("--snapshot", default="", help="render this PNG and exit (needs pillow)")
     p.add_argument("--no-panel", action="store_true", help="start with the panel closed (Tab opens it)")

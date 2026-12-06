@@ -95,7 +95,7 @@ uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py --scen
 - **No Panda yet:** its MuJoCo model is not in this repo (the U-layout preview loads it from `HESTIA_PANDA_MJCF` /
   a local MuJoCo Menagerie checkout).
 - To add something: a module under `modules:` in `scene.yaml` (its folder must exist in `module/`), or a plain
-  component under `components:` (its name must be in `module/scripts/module_lib.py` `COMPONENTS`).
+  component under `components:` (its name must be in `module/scripts/module_rules.py` `COMPONENTS`).
 
 The rotated-board arrangement is preview-only; the Isaac Lab spawn script still places the mixer directly
 on the table and does not spawn the board or container.
