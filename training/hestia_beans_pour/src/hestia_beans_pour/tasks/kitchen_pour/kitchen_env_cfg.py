@@ -28,6 +28,7 @@ from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.managers import TerminationTermCfg as DoneTerm
 from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import ContactSensorCfg
 from isaaclab.sim.schemas import MassCfg, UsdPhysicsRigidBodyCfg
 from isaaclab.sim.spawners.from_files.from_files_cfg import GroundPlaneCfg, UsdFileCfg
 from isaaclab.sim.spawners.materials import RigidBodyMaterialBaseCfg
@@ -40,7 +41,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from ..pour.beans import BeanShape, bean_bounding_radius, bean_lattice_c, build_beans_collection_cfg
 from ..pour.geometry import CupGeometry
-from ..pour.pour_env_cfg import _robot_cfg
+from ..pour.pour_env_cfg import _robot_cfg, spawn_franka_with_arm_collisions
 from . import mdp
 from .layout import (
     CONTAINER_CAVITY_CENTRE_X,
@@ -48,19 +49,29 @@ from .layout import (
     CONTAINER_CAVITY_LO,
     CONTAINER_FLOOR,
     CONTAINER_WALL,
+    HANDLE_TORSIONAL_PATCH_RADIUS,
     MIXER_COLLIDER_BOXES,
     kitchen_layout,
     write_container_usda,
     write_kitchen_statics_usda,
 )
+from .visual_meshes import visual_mesh_paths
 
 LAYOUT = kitchen_layout()
 KITCHEN_STATICS_USD = write_kitchen_statics_usda()
 
-# Container (components/container, container01 v2): mass is an estimate (292 cm^3 of material, PLA print) -> weigh the
-# real container and set env.container_mass. Friction as the pour task's source cup (it is held by friction only).
-_CONTAINER_MASS = 0.30
-_CONTAINER_FRICTION = 2.0
+# Container (components/container, container01 v2): 0.16 kg, weighed (2026-12-06). Its own friction is a plain PLA print
+# (it slides on the board and the mixer like the real one); the grip comes from the finger pads' material below.
+_CONTAINER_MASS = 0.16
+_CONTAINER_FRICTION = 0.5
+
+# Finger pads: high-friction tape on the real gripper. Combine mode "max": a pad touching the container uses the
+# pad's friction, everything else keeps its own. 3.0 is what the sim needs to hold the container (+200 beans, ~0.28 kg)
+# level by its handle: PhysX's torsional patch friction has no measurable effect here, so the twist about the finger
+# axis is resisted only by the pads' contact friction (1.5 let it swing to ~30 deg while lifting).
+_GRIPPER_PAD_FRICTION = 3.0
+_GRIPPER_PAD_DYNAMIC_FRICTION = 3.0
+_GRIPPER_PAD_MATERIAL_PATH = "/World/PhysicsMaterials/GripperPad"
 CONTAINER_CAVITY = CupGeometry(
     inner_width=CONTAINER_CAVITY_HI[0] - CONTAINER_CAVITY_LO[0],
     inner_depth=CONTAINER_CAVITY_HI[1] - CONTAINER_CAVITY_LO[1],
@@ -70,9 +81,10 @@ CONTAINER_CAVITY = CupGeometry(
 )
 """The container's cavity (150 x 110 x 64.95 mm) as a centred cup; its centre is at x = CONTAINER_CAVITY_CENTRE_X."""
 
-# Beans: the pour task's beans (~1 cm spheres, 0.6 g). "Half full": 3 layers of 11 mm = a 33 mm bean column in the
-# 65 mm deep cavity (13 x 9 beans per layer, 351 beans, ~0.21 kg). bean_lattice_c counts the layers that fit in
-# fill_level * depth incl. 6 mm clearance: 0.55 gives the 3 layers (0.52 and below would give 2 layers = 34 %).
+# Beans: the pour task's beans (~1 cm spheres, 0.6 g), 13 x 9 = 117 per layer. The lattice has room for 3 layers
+# (351 beans = half full; bean_lattice_c counts the layers that fit in fill_level * depth incl. 6 mm clearance: 0.55
+# gives 3 layers). Training uses _NUM_BEANS = 200 (one full layer + 83, ~0.12 kg) to keep the contact solve cheaper;
+# num_beans=351 restores the half-full container.
 _BEAN_SHAPE: BeanShape = "sphere"
 _BEAN_RADIUS = 0.005
 _BEAN_LENGTH = 0.004
@@ -82,6 +94,11 @@ _BEAN_FRICTION = 0.5
 _BEAN_RESTITUTION = 0.05
 _BEAN_COLOR = (0.55, 0.33, 0.16)
 _BEAN_FILL_LEVEL = 0.55
+_NUM_BEANS = 200
+
+# finger drive (panda_finger_joint1; joint2 follows): N/m and N s/m, see _kitchen_robot_cfg
+_FINGER_DRIVE_STIFFNESS = 3500.0
+_FINGER_DRIVE_DAMPING = 100.0
 
 
 ##
@@ -137,6 +154,50 @@ def spawn_mixer(
 ##
 
 
+def spawn_kitchen_franka(prim_path: str, cfg: UsdFileCfg, translation=None, orientation=None, **kwargs):
+    """The pour task's Franka (convex-hull arm colliders) with the high-friction pad material on both fingers.
+
+    The fingers' collider prims sit inside instanced USD prims, which cannot carry their own material binding: the
+    instanced prims inside the two finger links are made non-instanced (only those, the rest of the robot stays
+    instanced), then the pad material is bound to every finger collider."""
+    from pxr import Sdf, Usd, UsdPhysics, UsdShade  # noqa: PLC0415
+
+    robot_prim = spawn_franka_with_arm_collisions(prim_path, cfg, translation, orientation, **kwargs)
+    stage = robot_prim.GetStage()
+    material_prim = stage.GetPrimAtPath(_GRIPPER_PAD_MATERIAL_PATH)
+    if not material_prim.IsValid():
+        material = UsdShade.Material.Define(stage, _GRIPPER_PAD_MATERIAL_PATH)
+        material_prim = material.GetPrim()
+        physics = UsdPhysics.MaterialAPI.Apply(material_prim)
+        physics.CreateStaticFrictionAttr(_GRIPPER_PAD_FRICTION)
+        physics.CreateDynamicFrictionAttr(_GRIPPER_PAD_DYNAMIC_FRICTION)
+        physics.CreateRestitutionAttr(0.0)
+        material_prim.AddAppliedSchema("PhysxMaterialAPI")
+        material_prim.CreateAttribute("physxMaterial:frictionCombineMode", Sdf.ValueTypeNames.Token).Set("max")
+    material = UsdShade.Material(material_prim)
+    for root_prim in sim_utils.find_matching_prims(prim_path, stage=stage):
+        fingers = [p for p in Usd.PrimRange(root_prim) if p.GetName() in ("panda_leftfinger", "panda_rightfinger")]
+        for finger in fingers:
+            for prim in Usd.PrimRange(finger, Usd.TraverseInstanceProxies()):
+                if prim.IsInstance():
+                    stage.OverridePrim(prim.GetPath()).SetInstanceable(False)
+            bound = 0
+            for prim in Usd.PrimRange(finger):
+                if prim.HasAPI(UsdPhysics.CollisionAPI):
+                    UsdShade.MaterialBindingAPI.Apply(prim).Bind(
+                        material, UsdShade.Tokens.strongerThanDescendants, "physics"
+                    )
+                    # torsional friction of the pad's contact patch (resists the container twisting about the finger
+                    # axis); also set on the handle's colliders
+                    prim.AddAppliedSchema("PhysxCollisionAPI")
+                    for name in ("physxCollision:torsionalPatchRadius", "physxCollision:minTorsionalPatchRadius"):
+                        prim.CreateAttribute(name, Sdf.ValueTypeNames.Float).Set(HANDLE_TORSIONAL_PATCH_RADIUS)
+                    bound += 1
+            if bound == 0:
+                raise RuntimeError(f"No collider found under {finger.GetPath()} for the gripper pad material.")
+    return robot_prim
+
+
 def _kitchen_robot_cfg():
     """The pour task's Franka, mounted like in the scene (on the adapter, facing south-east), in its home pose."""
     robot = _robot_cfg()
@@ -144,11 +205,20 @@ def _kitchen_robot_cfg():
     robot.init_state.rot = LAYOUT.robot_rot
     robot.init_state.joint_pos.update({f"panda_joint{i}": q for i, q in enumerate(LAYOUT.robot_home, start=1)})
     robot.init_state.joint_pos["panda_finger_joint.*"] = LAYOUT.gripper_open
+    # Finger drive: closing to 0 on the 20 mm handle deflects each finger by 10 mm. The USD's default 350 N/m would
+    # press with only 3.5 N per finger, too little to hold the container (it twists out about the finger axis);
+    # 2000 N/m gives ~20 N per finger, ~40 N in total like the real robot's grasp(0.020, 40 N).
+    # contact reporting, for the robot <-> mixer contact sensor (mixer_contact penalty)
+    robot.spawn.activate_contact_sensors = True
+    # high-friction finger pads (tape on the real gripper)
+    robot.spawn.func = spawn_kitchen_franka
+    robot.actuators["panda_hand"].stiffness = _FINGER_DRIVE_STIFFNESS
+    robot.actuators["panda_hand"].damping = _FINGER_DRIVE_DAMPING
     return robot
 
 
 def _container_cfg() -> RigidObjectCfg:
-    """The bean container (components/container, container01 v2), standing at its spot on the middle table.
+    """The bean container (components/container, container01 v2), standing at its spot on the wooden board.
 
     Spawned from a generated USD (:func:`layout.write_container_usda`): one dynamic rigid body made of box colliders
     (floor, four walls, the handle's bar and leg). The scene key stays ``source_cup`` because the reused pour-task
@@ -159,6 +229,7 @@ def _container_cfg() -> RigidObjectCfg:
         init_state=RigidObjectCfg.InitialStateCfg(pos=LAYOUT.cup_pos, rot=LAYOUT.cup_rot),
         spawn=UsdFileCfg(
             usd_path=write_container_usda(mass=_CONTAINER_MASS),
+            activate_contact_sensors=True,  # container <-> mixer contact sensor
             mass_props=MassCfg(mass=_CONTAINER_MASS),
             rigid_props=UsdPhysicsRigidBodyCfg(rigid_body_enabled=True, kinematic_enabled=False),
             physics_material=RigidBodyMaterialBaseCfg(
@@ -204,10 +275,29 @@ def beans_local_positions(cfg: FrankaKitchenPourEnvCfg) -> list[tuple[float, flo
     )
 
 
+def _turned_with_container(positions: list[tuple[float, float, float]]) -> list[tuple[float, float, float]]:
+    """Container-frame offsets -> env-frame offsets of the container at its nominal yaw (for the spawn positions; the
+    resets place the beans from the container's actual pose)."""
+    c, s = math.cos(math.radians(LAYOUT.cup_yaw_deg)), math.sin(math.radians(LAYOUT.cup_yaw_deg))
+    return [(c * x - s * y, s * x + c * y, z) for x, y, z in positions]
+
+
 def configure_scene(cfg: FrankaKitchenPourEnvCfg) -> None:
-    """Apply command-line overrides that change the scene: rebuild the bean collection, set the container mass."""
+    """Apply command-line overrides that change the scene: visual meshes, the bean collection, the container mass."""
+    # Looks vs. physics: the components' STL meshes are visual only; the colliders stay the simplified boxes of
+    # layout.py either way (see visual_meshes.py for why).
+    visuals = visual_mesh_paths() if cfg.visual_meshes else None
+    cfg.scene.kitchen.spawn.usd_path = write_kitchen_statics_usda(visuals=visuals)
+    cfg.scene.source_cup.spawn.usd_path = write_container_usda(
+        mass=float(cfg.container_mass), visual=visuals["container"] if visuals else None
+    )
+    if not cfg.beans_enabled:
+        # motion phase (HestiaBeansPour-Franka-Kitchen-Motion): no beans in the scene at all
+        cfg.scene.beans = None
+        cfg.scene.source_cup.spawn.mass_props.mass = float(cfg.container_mass)
+        return
     cfg.scene.beans = build_beans_collection_cfg(
-        beans_local_positions(cfg),
+        _turned_with_container(beans_local_positions(cfg)),
         cup_pos=tuple(cfg.scene.source_cup.init_state.pos),
         shape=cfg.bean_shape,
         radius=cfg.bean_radius,
@@ -222,7 +312,7 @@ def configure_scene(cfg: FrankaKitchenPourEnvCfg) -> None:
 
 def _default_beans_cfg() -> RigidObjectCollectionCfg:
     return build_beans_collection_cfg(
-        container_bean_positions(),
+        _turned_with_container(container_bean_positions(num_beans=_NUM_BEANS)),
         cup_pos=LAYOUT.cup_pos,
         shape=_BEAN_SHAPE,
         radius=_BEAN_RADIUS,
@@ -251,6 +341,14 @@ class KitchenPourSceneCfg(InteractiveSceneCfg):
     mixer: RigidObjectCfg = _mixer_cfg()
     source_cup: RigidObjectCfg = _container_cfg()
     beans: RigidObjectCollectionCfg = _default_beans_cfg()
+    # Contacts with the mixer (penalized: nothing but beans should touch it). Per-partner force reporting is
+    # filtered to the mixer body, so contacts with the tables, the board or the beans do not count.
+    robot_mixer_contact = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*", filter_prim_paths_expr=["{ENV_REGEX_NS}/Mixer"]
+    )
+    cup_mixer_contact = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Container", filter_prim_paths_expr=["{ENV_REGEX_NS}/Mixer"]
+    )
 
 
 ##
@@ -269,7 +367,11 @@ class ActionsCfg:
         scale=0.03,
         use_zero_offset=True,
         alpha=0.20,
-        noise_std=0.002,
+        # The applied delta is re-added to the CURRENT joint positions on every physics substep, so it acts as a joint
+        # velocity of ~K/D * delta (50x for joints 1-2, up to 150x for the wrist). Noise on it is therefore velocity
+        # noise: 0.002 rad gave 0.1-0.3 rad/s and centimetres of hand wander. 0.0003 rad ~ 0.5-1.5 mrad per control
+        # step, the joint tracking error it is meant to model.
+        noise_std=0.0003,
     )
     gripper_action = mdp.CurriculumGripperPositionActionCfg(
         asset_name="robot",
@@ -350,6 +452,7 @@ class RewardsCfg:
     failure = RewTerm(func=mdp.terminal_failure, weight=-1.0, params={"include_time_out": False})
     action_magnitude = RewTerm(func=mdp.action_l2, weight=-1.0e-4)
     action_rate = RewTerm(func=mdp.action_rate_l2, weight=-5.0e-4)
+    mixer_contact = RewTerm(func=mdp.mixer_contact_penalty, weight=-2.0, params={"force_scale": 20.0})
     joint_velocity = RewTerm(
         func=mdp.joint_vel_l2,
         weight=-1.0e-4,
@@ -361,12 +464,12 @@ class RewardsCfg:
 class TerminationsCfg:
     """Failures first (they take precedence over success), then success, then the neutral timeout."""
 
-    failure = DoneTerm(func=mdp.nonfinite_failure)
+    failure = DoneTerm(func=mdp.kitchen_nonfinite_failure)
     extreme_rigid_state = DoneTerm(func=mdp.extreme_rigid_state)
     cup_dropped = DoneTerm(func=mdp.cup_dropped)
     spill = DoneTerm(func=mdp.excessive_spill, params={"terminate": True})
     bean_out_of_bounds = DoneTerm(func=mdp.bean_out_of_bounds)
-    success = DoneTerm(func=mdp.immediate_pour_success, params={})
+    success = DoneTerm(func=mdp.kitchen_pour_success)
     time_out = DoneTerm(func=mdp.unsuccessful_time_out, time_out=True)
 
 
@@ -382,7 +485,7 @@ class EventsCfg:
 
 @configclass
 class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
-    """Franka grasps the half-full bean container on the middle table by its handle and pours the beans into the
+    """Franka grasps the half-full bean container on the wooden board by its handle and pours the beans into the
     mixer's chute (PhysX)."""
 
     class_type: type | str = "hestia_beans_pour.tasks.kitchen_pour.kitchen_env:FrankaKitchenPourEnv"
@@ -406,6 +509,8 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     tcp_offset_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
     table_top: float = LAYOUT.table_top
     """Height of the table tops in the env frame [m]."""
+    support_top: float = LAYOUT.support_top
+    """Top of the wooden board the container and the mixer stand on [m]; container heights are measured from it."""
 
     # -- beans (same meaning as in the pour task; can be overridden from the command line)
     bean_shape: BeanShape = _BEAN_SHAPE
@@ -417,13 +522,25 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     bean_restitution: float = _BEAN_RESTITUTION
     bean_color: tuple[float, float, float] = _BEAN_COLOR
     bean_fill_level: float = _BEAN_FILL_LEVEL
-    """Half full, see the comment at ``_BEAN_FILL_LEVEL``."""
-    num_beans: int | None = None
-    """Exact bean count (filled bottom layer first); ``None`` = all beans up to ``bean_fill_level`` (351)."""
+    """Room for 3 layers (half full), see the comment at ``_BEAN_FILL_LEVEL``; :attr:`num_beans` sets the count."""
+    num_beans: int | None = _NUM_BEANS
+    """Exact bean count (filled bottom layer first, 117 per layer); ``None`` = all beans up to ``bean_fill_level``
+    (351 = half full)."""
+    beans_enabled: bool = True
+    """``False`` = motion phase: no beans in the scene (fast); success is the pour pose held over the chute instead of
+    delivered beans. The observations keep their sizes, so a motion-phase policy can be fine-tuned with beans."""
+    motion_success_pour_quality: float = 0.9
+    """Motion phase: success once the staged potential's ``pour`` quality (grasp x lip over the chute x clearance x
+    tilt) stays above this value for :attr:`motion_success_dwell_s`."""
+    motion_success_dwell_s: float = 0.5
     bean_reset_jitter: float = 0.0004
 
+    visual_meshes: bool = True
+    """Show the components' real meshes (repo STL files, converted to USD once and instanced). Visual only: the
+    collisions are always the simplified boxes of :mod:`layout`. ``False`` shows the collider boxes instead."""
+
     container_mass: float = _CONTAINER_MASS
-    """Mass of the empty container [kg] (estimate; set it to the weighed real container)."""
+    """Mass of the empty container [kg] (weighed: 0.16 kg)."""
 
     pour_target_frac: float = 0.85
     """Fraction of the beans that must be in the mixer (chute or bowl) for success."""
@@ -431,16 +548,16 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     """More spilled beans than this ends the episode as a failure."""
     bean_count_margin: float = 0.003
     spill_height_above_table: float = 0.02
-    """A bean lower than this above the table tops (on a table, the adapter or the floor) is spilled [m]."""
+    """A bean lower than this above the board top (on the board, a table, the adapter or the floor) is spilled [m]."""
     spill_rest_speed: float = 0.05
     """A bean resting (slower than this [m/s]) on the mixer outside the chute is spilled."""
 
     # -- noise for sim-to-real (uniform, +-)
     reset_joint_noise: float = 0.03
     """Arm start pose around home [rad]."""
-    cup_pos_noise: float = 0.010
-    """Container placement on the middle table [m]: +-1 cm in x and y."""
-    cup_yaw_noise: float = math.radians(10.0)
+    cup_pos_noise: float = 0.005
+    """Container placement on the board [m]: +-5 mm in x and y."""
+    cup_yaw_noise: float = math.radians(3.0)
     """Container rotation [rad]."""
     mixer_pos_noise: float = 0.005
     """Mixer placement [m] (sim model vs. real mixer)."""
@@ -455,9 +572,10 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     workspace_upper_bound: tuple[float, float, float] = (2.5, 2.0, 2.2)
 
     def __post_init__(self):
-        """30 Hz control, 15 s episodes, 240 Hz PhysX (same physics settings as the pour task)."""
+        """30 Hz control, 20 s episodes, 240 Hz PhysX (same physics settings as the pour task)."""
         self.decimation = 8
-        self.episode_length_s = 15.0
+        # 20 s: the scripted expert needs ~15 s for grasp, lift, raise + 90 deg turn, carry, tilt (careful speeds)
+        self.episode_length_s = 20.0
         self.sim.dt = 1.0 / 240.0
         self.sim.render_interval = self.decimation
         self.sim.physics = PhysxCfg(
@@ -505,3 +623,16 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
         super().play_mode()
         self.scene.num_envs = 1
         self.sim.visualizer_cfgs.eye = (0.55, 1.35, 1.35)
+
+
+@configclass
+class FrankaKitchenMotionEnvCfg(FrankaKitchenPourEnvCfg):
+    """Phase 1 of the split training (``HestiaBeansPour-Franka-Kitchen-Motion``): the same task without beans.
+
+    The policy learns the motions (approach, grasp the handle, lift, carry, tilt over the chute) at a fraction of the
+    cost; success = the pour pose held over the chute (:attr:`motion_success_pour_quality`). Phase 2 fine-tunes this
+    policy on ``HestiaBeansPour-Franka-Kitchen-Pour`` (with beans) via ``--checkpoint``; observations and actions are
+    identical, so the checkpoint loads unchanged.
+    """
+
+    beans_enabled: bool = False

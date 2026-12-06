@@ -6,9 +6,10 @@
 """Manager-based RL env: the Franka of the pour task pours beans into the mixer of the Hestia kitchen (PhysX).
 
 Scene (env frame = U-layout world frame, see :mod:`.layout`): three aluprofil tables in a U, the Franka Panda on its
-adapter plate on the left table in the scene's mounting pose, the mixer (kinematic, chute hole open) in the middle of
-the left table, and the bean container (``components/container``, container01 v2) half full of rigid beans at a fixed
-spot on the middle table, its handle towards the robot. The robot grasps it at the handle from above.
+adapter plate on the left table in the scene's mounting pose, the wooden board on the left table, the mixer (kinematic,
+chute hole open) on the board, and the bean container (``components/container``, container01 v2) half full of rigid
+beans at a fixed spot on the board in front of the mixer, its handle towards the robot. The robot grasps it at
+the handle from above.
 
 Every reset puts the robot in its home pose and the container and mixer at their spots, each with a little noise
 (sim-to-real robustness; the policy never observes them). Helper names mirror the pour env (``cup_pose_e``,
@@ -60,7 +61,7 @@ FINGER_JOINTS = ["panda_finger_joint1", "panda_finger_joint2"]
 
 
 class FrankaKitchenPourEnv(ManagerBasedRLEnv):
-    """Franka grasping the bean container on the middle table and pouring the beans into the mixer's chute."""
+    """Franka grasping the bean container on the board and pouring the beans into the mixer's chute."""
 
     cfg: FrankaKitchenPourEnvCfg
 
@@ -83,7 +84,8 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         self._robot = self.scene["robot"]
         self._source_cup = self.scene["source_cup"]
         self._mixer = self.scene["mixer"]
-        self._beans: RigidObjectCollection = self.scene["beans"]
+        # motion phase (beans_enabled = False): no beans in the scene; the bean helpers then return empty / neutral values
+        self._beans: RigidObjectCollection | None = self.scene["beans"] if cfg.beans_enabled else None
         self.env_origins = self.scene.env_origins.to(device=dev, dtype=torch.float32)
 
         arm_joint_ids, _ = self._robot.find_joints(ARM_JOINTS, preserve_order=True, as_proxy=True)
@@ -110,8 +112,9 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         self._gripper_open_width = 2.0 * self._gripper_open_position
         self._gripper_grasp_width = HANDLE_WIDTH
 
-        # nominal container and mixer poses (env frame) and the table height
+        # nominal container and mixer poses (env frame), the table height and the board top (container / mixer stand)
         self.table_top = float(cfg.table_top)
+        self.support_top = float(cfg.support_top)
         self._cup_reset_height = float(cfg.scene.source_cup.init_state.pos[2])
         self._cup_nominal_pos = torch.tensor(cfg.scene.source_cup.init_state.pos, device=dev, dtype=torch.float32)
         self._cup_nominal_quat = torch.tensor(cfg.scene.source_cup.init_state.rot, device=dev, dtype=torch.float32)
@@ -136,15 +139,17 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         self._workspace_upper_t = t(cfg.workspace_upper_bound)
 
         # beans: lattice in the container frame, shared by every reset
-        self._num_beans = int(self._beans.num_bodies)
-        local_positions = torch.tensor(beans_local_positions(cfg), device=dev, dtype=torch.float32)
+        self._num_beans = int(self._beans.num_bodies) if self._beans is not None else 0
+        local_positions = torch.tensor(
+            beans_local_positions(cfg) if self._beans is not None else [], device=dev, dtype=torch.float32
+        ).reshape(-1, 3)
         if local_positions.shape != (self._num_beans, 3):
             raise RuntimeError(
                 f"Bean lattice has {local_positions.shape[0]} positions but the scene holds {self._num_beans} beans."
             )
         self._bean_local_position = local_positions
         self._bean_radius = bean_bounding_radius(cfg.bean_shape, cfg.bean_radius, cfg.bean_length)
-        logger.info("Kitchen pour: %d beans per container (fill level %.2f).", self._num_beans, cfg.bean_fill_level)
+        logger.info("Kitchen pour: %d beans per container (beans enabled: %s).", self._num_beans, cfg.beans_enabled)
 
         # episode state used by the (reused) pour-task terms
         self.pour_target_frac = torch.full((self.num_envs,), float(cfg.pour_target_frac), device=dev)
@@ -248,6 +253,14 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         valid = torch.isfinite(finger_pos).all(dim=-1) & torch.isfinite(width)
         return torch.where(valid, width, torch.full_like(width, self._gripper_open_width))
 
+    def mixer_contact_forces(self) -> tuple[torch.Tensor, torch.Tensor]:
+        """Contact force magnitudes with the mixer [N]: ``(robot (N, num robot bodies), container (N,))``."""
+        robot = self.scene.sensors["robot_mixer_contact"].data.normal_force_matrix_w.torch  # (N, B, 1, 3)
+        cup = self.scene.sensors["cup_mixer_contact"].data.normal_force_matrix_w.torch  # (N, 1, 1, 3)
+        robot = torch.nan_to_num(torch.linalg.vector_norm(robot, dim=-1).sum(dim=-1))
+        cup = torch.nan_to_num(torch.linalg.vector_norm(cup, dim=-1).sum(dim=(-1, -2)))
+        return robot, cup
+
     """
     Beans.
     """
@@ -256,11 +269,16 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         """Bean centres in the env frame, ``(N, B, 3)``."""
         step = int(getattr(self, "common_step_counter", -1))
         if self._bean_pos_e_cache is None or self._bean_pos_e_cache_step != step:
-            self._bean_pos_e_cache = self._beans.data.body_link_pos_w.torch - self.env_origins[:, None, :]
+            if self._beans is None:
+                self._bean_pos_e_cache = torch.zeros((self.num_envs, 0, 3), device=self.device)
+            else:
+                self._bean_pos_e_cache = self._beans.data.body_link_pos_w.torch - self.env_origins[:, None, :]
             self._bean_pos_e_cache_step = step
         return self._bean_pos_e_cache
 
     def bean_vel_w(self) -> torch.Tensor:
+        if self._beans is None:
+            return torch.zeros((self.num_envs, 0, 3), device=self.device)
         return self._beans.data.body_link_lin_vel_w.torch
 
     def _bean_region_masks(self) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -284,14 +302,21 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         on_mixer = points_inside_box(points, mixer, self._mixer_lo_t, self._mixer_hi_t)
         speed = torch.linalg.vector_norm(torch.nan_to_num(self.bean_vel_w()), dim=-1)
         resting = speed < float(self.cfg.spill_rest_speed)
-        low = points[..., 2] <= self.table_top + float(self.cfg.spill_height_above_table)
+        low = points[..., 2] <= self.support_top + float(self.cfg.spill_height_above_table)
         spilled = ~(source | delivered) & (low | (on_mixer & resting))
         self._bean_region_cache = (source, delivered, spilled)
         self._bean_region_cache_step = step
         return self._bean_region_cache
 
     def bean_fractions(self) -> torch.Tensor:
-        """``(N, 3)``: fractions of beans in the container, delivered, spilled."""
+        """``(N, 3)``: fractions of beans in the container, delivered, spilled.
+
+        Without beans (motion phase) this is ``(1, 0, 0)``: everything still in the container, as at the start of a
+        pour with beans, so the critic's input keeps its size and meaning for fine-tuning."""
+        if self._num_beans == 0:
+            fractions = torch.zeros((self.num_envs, 3), device=self.device)
+            fractions[:, 0] = 1.0
+            return fractions
         scale = max(self._num_beans, 1)
         return torch.stack([mask.sum(dim=1).float() / scale for mask in self._bean_region_masks()], dim=-1)
 
@@ -344,7 +369,7 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         robot.set_joint_position_target_index(target=finger_q, joint_ids=self._finger_joint_ids, env_ids=env_ids)
         self.action_manager.get_term("gripper_action").set_reset_position(finger_q[:, :1], env_ids=env_ids)
 
-        # container on the middle table, mixer on the left table (both with placement noise)
+        # container and mixer on the board on the left table (both with placement noise)
         cup_pose = self._noisy_pose(
             n, self._cup_nominal_pos, self._cup_nominal_quat, cfg.cup_pos_noise, cfg.cup_yaw_noise, env_ids
         )
@@ -369,6 +394,8 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
 
     def _reset_beans(self, env_ids: torch.Tensor, cup_pose_w: torch.Tensor) -> None:
         """Bean lattice inside the (restored) container, at rest (same scheme as the pour env)."""
+        if self._beans is None:
+            return
         n = env_ids.shape[0]
         local = self._bean_local_position[None].expand(n, -1, -1).clone()
         jitter = float(self.cfg.bean_reset_jitter)

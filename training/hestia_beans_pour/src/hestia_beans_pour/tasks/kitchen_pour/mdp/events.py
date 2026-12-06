@@ -16,6 +16,6 @@ if TYPE_CHECKING:
 
 
 def reset_kitchen_scene(env: FrankaKitchenPourEnv, env_ids: torch.Tensor | slice) -> None:
-    """Robot to (noisy) home, container to its (noisy) spot on the middle table, half full of beans; mixer
-    to its (noisy) spot on the left table. The noise ranges are fields of the env cfg."""
+    """Robot to (noisy) home, container to its (noisy) spot on the board, half full of beans; mixer
+    to its (noisy) spot on the board. The noise ranges are fields of the env cfg."""
     env.reset_kitchen_scene(env_ids)

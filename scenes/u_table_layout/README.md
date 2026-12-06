@@ -36,14 +36,16 @@ Overall 3720 x 2280 mm, inside opening 1800 mm.
 | TableBottom (`aluprofil_table` v1, no_brace) | 0 | 0 | 0° | floor |
 | TableLeft (same) | +1.38 | +0.90 | +90° | floor |
 | TableRight (same) | -1.38 | +0.90 | -90° | floor |
-| Wooden board (`wooden_board` v1, MuJoCo preview) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
-| Mixer (`mixer` v2, MuJoCo preview) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
+| Wooden board (`wooden_board` v1) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
+| Mixer (`mixer` v2, Mana) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
 | Panda adapter (`panda_adapter` v1) | +1.175 | +0.250 | -135° (robot faces +135°, "south-east") | left table top; edge 75 mm from its end next to the bottom table, 100 mm from its front edge |
 | Franka Panda (`franka_panda` v1) | +1.181 | +0.244 | +135° ("south-east") | adapter (z 0.69), upright home pose |
-| Container (`container` v3, MuJoCo preview) | +1.06 | +0.90 | -80° (handle points at the robot axis) | wooden board (z 0.699), in front of the mixer near the table edge |
+| Container (`container` v3, simplified) | +1.06 | +0.90 | -90° (sides parallel to the board edges, handle on the robot side) | wooden board (z 0.699), in front of the mixer near the table edge |
 
-These board, mixer and container positions belong to the MuJoCo preview only and are defined by its
-`MUJOCO_*` constants. The shared `u_layout.py` poses and the Isaac Lab scene remain unchanged.
+All positions live in `u_layout.py` (`placements()`, `BOARD_ON`, `MIXER_ON`, `CONTAINER_ON_BOARD`, `ADAPTER_*`,
+`ROBOT_FACING_DEG`); the preview, the spawn script and the kitchen pour training
+(`training/hestia_beans_pour`) all read it. (Until 2026-12-06 the board, mixer and container numbers lived in the
+preview as `MUJOCO_*` constants; they were moved into `u_layout.py` unchanged.)
 
 ## Run
 
@@ -65,8 +67,10 @@ $UV python preview_U_table_layout.py --drop-test --steps 300  # check: 9 test cu
 uv run python <HestiaSim>/scenes/u_table_layout/spawn_U_table_layout.py --visualizer kit
 ```
 
-The rotated-board arrangement is preview-only; the Isaac Lab spawn script still places the mixer directly
-on the table and does not spawn the board or container.
+The Isaac Lab spawn script does not spawn the board or the container yet: it puts the mixer at its
+`u_layout.py` position directly on the table top (19 mm lower than on the board). The kitchen pour training
+spawns the board, the mixer on it and the container. There, the components' STL files are shown 1:1 as visual
+meshes and the collisions are simplified boxes (training README, "Looks vs. physics").
 
 ## Robot
 
@@ -97,7 +101,8 @@ tables). The MuJoCo preview keeps (w, x, y, z).
 
 ## Not done yet
 
-- Container position is fixed for now; it will be spawned at random positions later. Since 2026-11-26 it
-  stands on the board here, while the kitchen pour training (`CUP_CENTRE_*`) still uses the bottom table spot.
+- Container position is fixed for now; it will be spawned at random positions later. The kitchen pour
+  training reads it from `u_layout.container_pose()` (since 2026-12-06).
 - Container is in the MuJoCo preview only; Isaac needs a container USD first.
-- Container handle points at the robot axis (yaw computed in `container_pose()`).
+- Container sides are parallel to the board's edges, handle on the side facing the robot (yaw computed in
+  `container_pose()`; until 2026-12-06 the handle pointed exactly at the robot axis, -80°).

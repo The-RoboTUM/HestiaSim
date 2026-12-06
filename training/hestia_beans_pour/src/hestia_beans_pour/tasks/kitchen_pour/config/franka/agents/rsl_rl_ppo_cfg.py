@@ -69,3 +69,12 @@ class FrankaKitchenPourPPORunnerCfg(FrankaBeansPourPPORunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class FrankaKitchenMotionPPORunnerCfg(FrankaKitchenPourPPORunnerCfg):
+    """Phase 1 (no beans). Same networks and experiment folder as the bean phase, so its checkpoint is fine-tuned there
+    with ``--checkpoint logs/rsl_rl/franka_kitchen_pour/<motion run>/model_100pct.pt``."""
+
+    max_iterations = 1500
+    run_name = "motion"
