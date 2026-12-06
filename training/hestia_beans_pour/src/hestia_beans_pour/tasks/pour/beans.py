@@ -7,8 +7,9 @@
 
 Each bean is an individual PhysX rigid body. All beans of one environment are grouped in a single
 :class:`~isaaclab.assets.RigidObjectCollection` so their state is exposed as ``(num_envs, num_beans, ...)``
-tensors. Beans start on a collision-free lattice inside the source-cup cavity; the lattice is expressed in
-the source-cup frame so that every reset row (including tilted or lifted cups) receives the same fill.
+tensors. All beans of all environments share one physics material (absolute prim path below ``/World``): PhysX
+allows at most 64K materials, which one material per bean would exceed already at 351 beans x 187 environments. Beans start on a collision-free lattice inside the source-cup cavity; the lattice is
+expressed in the source-cup frame so that every reset row (including tilted or lifted cups) receives the same fill.
 """
 
 from __future__ import annotations
@@ -29,6 +30,9 @@ BeanShape = Literal["sphere", "capsule"]
 
 BEAN_PRIM_NAME = "Bean_{:03d}"
 """Name pattern of one bean prim directly below the environment root."""
+
+BEAN_PHYSICS_MATERIAL_PATH = "/World/Materials/BeanPhysicsMaterial"
+"""Physics material shared by every bean of every environment (one PhysX material in total)."""
 
 
 def bean_bounding_radius(shape: BeanShape, radius: float, length: float) -> float:
@@ -145,11 +149,13 @@ def build_beans_collection_cfg(
             UsdPhysicsCollisionCfg(collision_enabled=True),
             PhysxCollisionCfg(contact_offset=0.002, rest_offset=0.0),
         ],
+        # absolute path: every bean binds the same physics material prim instead of creating its own
         physics_material=RigidBodyMaterialBaseCfg(
             static_friction=float(friction),
             dynamic_friction=float(friction),
             restitution=float(restitution),
         ),
+        physics_material_path=BEAN_PHYSICS_MATERIAL_PATH,
         visual_material=sim_utils.PreviewSurfaceCfg(diffuse_color=tuple(color), roughness=0.6),
     )
     if shape == "sphere":

@@ -143,7 +143,8 @@ uv run --extra isaacsim isaaclab train --rl_library rsl_rl --task HestiaBeansPou
 - If the GPU runs out of memory, use fewer environments (`--num_envs 512`).
 - Results go to `logs/rsl_rl/franka_kitchen_pour/<date>_<time>_from_home/`. After every 10 % of the training the
   current policy is saved there as `model_10pct.pt`, `model_20pct.pt`, ... `model_100pct.pt`; only the newest one is
-  kept. `model_100pct.pt` is the finished policy.
+  kept. `model_100pct.pt` is the finished policy. RSL-RL also writes `model_0.pt` (first iteration) and
+  `model_<last iteration>.pt` (the same policy as `model_100pct.pt`).
 
 Follow the training in TensorBoard (in a second terminal, then open http://localhost:6006):
 

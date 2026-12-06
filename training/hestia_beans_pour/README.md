@@ -132,19 +132,25 @@ uv run --extra isaacsim isaaclab play --rl_library rsl_rl --task HestiaBeansPour
   --checkpoint latest --num_envs 1 --visualizer kit
 ```
 
-Checkpoints: the runner (`config/franka/agents/percent_checkpoint_runner.py`, chosen through the agent cfg's
-`class_name`) keeps **one** checkpoint per run in `logs/rsl_rl/franka_kitchen_pour/<run>/`. After every 10 % of the
-training iterations it writes `model_10pct.pt`, `model_20pct.pt`, … `model_100pct.pt` and then deletes the previous
-one, so only the latest is there. `model_100pct.pt` is the final policy. RSL-RL's usual `model_<iteration>.pt` files
-are not written (`save_interval` is unused). The percentages refer to `max_iterations` (8000, or `--max_iterations`);
-change the step with `agent.checkpoint_percent_step=20` (must divide 100). A run stopped before 10 % leaves no
-checkpoint. `--checkpoint latest` (play, resume) finds these files like before.
+Checkpoints: the PPO algorithm (`config/franka/agents/percent_checkpoint_ppo.py`, chosen through the agent cfg's
+`algorithm.class_name`) keeps **one** percent checkpoint per run in `logs/rsl_rl/franka_kitchen_pour/<run>/`. After
+every 10 % of the training iterations it writes `model_10pct.pt`, `model_20pct.pt`, … `model_100pct.pt` and then
+deletes the previous one, so only the latest is there. `model_100pct.pt` is the final policy. The percentages refer to
+`max_iterations` (8000, or `--max_iterations`); change the step with `agent.checkpoint_percent_step=20` (must divide
+100). RSL-RL's runner adds two files of its own: `model_0.pt` (after the first iteration) and the final
+`model_<last iteration>.pt` (same policy as `model_100pct.pt`); its periodic ones are off (`save_interval` is larger
+than any training). `--checkpoint latest` (play, resume) finds these files like RSL-RL's own.
+The checkpoints sit in the algorithm, not in a custom runner, because Isaac Lab's train script only accepts the runner
+names `OnPolicyRunner` and `DistillationRunner`; RSL-RL resolves the algorithm class from its module path.
 
 Things to check on the first run (this task was written without running Isaac Sim):
 - The scene spawns correctly: the robot stands on the adapter, the mixer is on the left table and the container is
   on the middle table with its handle towards the robot. Beans poured into the funnel should fall into the bowl.
 - 351 beans per environment are 6.5 × as many rigid bodies as the 54 of the pour task. If the GPU runs out of
   memory or is too slow, use fewer environments (`--num_envs 512`) or fewer beans (`env.num_beans=117` = one layer).
+- All beans share one physics material (`pour/beans.py`, `BEAN_PHYSICS_MATERIAL_PATH`). PhysX allows at most 64K
+  materials; with one material per bean, 1024 environments × 351 beans stopped with
+  `PxPhysics::createMaterial: limit of 64K materials reached`.
 - The grasp holds: the container (~0.5 kg with beans) hangs 10 cm beside the fingers, which turns it about the
   fingers' closing axis. If it slips in the fingers, check `env.container_mass` against the real container first.
 - In TensorBoard, `Episode_Reward/progress` should rise stage by stage, followed by `delivered`.

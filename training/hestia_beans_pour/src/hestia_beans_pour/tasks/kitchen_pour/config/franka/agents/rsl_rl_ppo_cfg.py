@@ -9,8 +9,9 @@ from isaaclab_rl.rsl_rl import RslRlMLPModelCfg, RslRlPpoAlgorithmCfg
 
 from hestia_beans_pour.tasks.pour.config.franka.agents.rsl_rl_ppo_cfg import FrankaBeansPourPPORunnerCfg
 
-# resolved by RSL-RL when the runner is built (importing it here would pull in rsl_rl at cfg import)
-_PERCENT_CHECKPOINT_RUNNER = f"{__name__.rsplit('.', 1)[0]}.percent_checkpoint_runner:PercentCheckpointOnPolicyRunner"
+# resolved by RSL-RL when the runner builds the algorithm (importing it here would pull in rsl_rl at cfg import).
+# The checkpoints live in the algorithm because Isaac Lab's train script only accepts RSL-RL's own runner names.
+_PERCENT_CHECKPOINT_PPO = f"{__name__.rsplit('.', 1)[0]}.percent_checkpoint_ppo:PercentCheckpointPPO"
 
 
 @configclass
@@ -22,10 +23,11 @@ class FrankaKitchenPourPPORunnerCfg(FrankaBeansPourPPORunnerCfg):
 
     Checkpoints: one file per run in ``logs/rsl_rl/franka_kitchen_pour/<run>/``, rewritten after every 10 % of
     ``max_iterations`` as ``model_10pct.pt``, ``model_20pct.pt``, ... ``model_100pct.pt`` (the previous one is deleted),
-    see :mod:`.percent_checkpoint_runner`.
+    written by the PPO subclass :mod:`.percent_checkpoint_ppo`. RSL-RL's runner adds ``model_0.pt`` and the final
+    ``model_<last iteration>.pt``.
     """
 
-    class_name = _PERCENT_CHECKPOINT_RUNNER
+    class_name = "OnPolicyRunner"
     checkpoint_percent_step: int = 10
     """Save (and keep only) a checkpoint after every this many percent of the training iterations."""
 
@@ -34,8 +36,9 @@ class FrankaKitchenPourPPORunnerCfg(FrankaBeansPourPPORunnerCfg):
     max_iterations = 8000
     # Episodes always start at home, so spreading the first episode lengths decorrelates the environments.
     init_at_random_ep_len = True
-    # not used: PercentCheckpointOnPolicyRunner replaces RSL-RL's periodic model_<iteration>.pt checkpoints
-    save_interval = 100
+    # RSL-RL's periodic model_<iteration>.pt checkpoints are replaced by the percent checkpoints: an interval longer
+    # than any training leaves only the runner's model_0.pt and final save
+    save_interval = 1_000_000_000
     obs_groups = {"actor": ["policy"], "critic": ["policy", "critic"]}
     experiment_name = "franka_kitchen_pour"
     run_name = "from_home"
@@ -52,6 +55,7 @@ class FrankaKitchenPourPPORunnerCfg(FrankaBeansPourPPORunnerCfg):
         obs_normalization=True,
     )
     algorithm = RslRlPpoAlgorithmCfg(
+        class_name=_PERCENT_CHECKPOINT_PPO,
         value_loss_coef=1.0,
         use_clipped_value_loss=True,
         clip_param=0.2,
