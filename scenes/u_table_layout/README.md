@@ -41,9 +41,9 @@ Overall 3720 x 2280 mm, inside opening 1800 mm.
 
 | Object (component, version) | x [m] | y [m] | yaw | stands on |
 |---|---|---|---|---|
-| TableBottom (`aluprofil_table` v1, no_brace) | 0 | 0 | 0° | floor |
-| TableLeft (same) | +1.38 | +0.90 | +90° | floor |
-| TableRight (same) | -1.38 | +0.90 | -90° | floor |
+| TableBottom (`aluprofil_table` **v2**, no_brace + 15 mm wooden board, top at 695 mm; `u_layout_v2.py`) | 0 | 0 | 0° | floor |
+| TableLeft (`aluprofil_table` v1, no_brace, top at 680 mm) | +1.38 | +0.90 | +90° | floor |
+| TableRight (`aluprofil_table` v1, no_brace, top at 680 mm) | -1.38 | +0.90 | -90° | floor |
 | Wooden board (`wooden_board` v1, MuJoCo preview) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
 | Mixer (`mixer` v2, MuJoCo preview) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
 | Panda adapter (`panda_adapter` v1) | +1.125 | +0.175 | -135° (robot faces +135°, "south-east") | left table top; edge touching its end next to the bottom table, 50 mm (measured, 2nd slot) from its front edge |
@@ -57,7 +57,8 @@ These board, mixer and container positions belong to the MuJoCo preview only and
 
 | File | Does |
 |---|---|
-| `u_layout.py` | all positions (pure Python, used by both scripts) |
+| `u_layout.py` | layout **v1**: all positions (pure Python); used by `preview_U_table_layout.py`, `spawn_U_table_layout.py` and the kitchen pour training. Left unchanged |
+| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`. Used by `preview_kitchen.py` and `isaac/export_usd.py` |
 | `preview_U_table_layout.py` | MuJoCo preview on a laptop (board, mixer and container visual only, no collision) |
 | `spawn_U_table_layout.py` | Isaac Lab: table USD x3 + mixer USD + adapter USD + Panda |
 | `scene.yaml` | what stands in this kitchen: `modules:` (each points to `module/<name>/`, has state) and `components:` (plain layout, geometry only), each with table, position on it, yaw (first draft) |

@@ -1,5 +1,7 @@
 # U kitchen for Isaac Sim / Isaac Lab
 
+![The exported kitchen in Isaac Sim 6.2 with the state panel (2026-12-13)](isaac_scene_view.png)
+
 `export_usd.py` writes the U kitchen as USD, from the same files as the MuJoCo preview (`../preview_kitchen.py`):
 `../scene.yaml`, the module files (through `module/scripts/module_rules.py`), `../u_layout.py` and `components/`.
 The MuJoCo code is not changed or imported; the Isaac side has its own small copy of the placement code

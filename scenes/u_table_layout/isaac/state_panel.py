@@ -241,7 +241,7 @@ class StatePanel:
             text, is_open = vw.port_status(m, pname)
             with ui.HStack(height=22):
                 self.name_button(pname, f"{root}/ports/{ident(pname)}")
-                ui.Label(("\u25cf " if is_open else "\u25cb ") + text, style=TEXT_OPEN if is_open else TEXT_CLOSED)
+                ui.Label(text, style=TEXT_OPEN if is_open else TEXT_CLOSED)
         ui.Label("Items", style=TEXT_DIM)
         for iname in vw.item_names(m):
             value, rows = vw.item_rows(m, iname)

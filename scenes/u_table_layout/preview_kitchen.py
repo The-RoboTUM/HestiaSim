@@ -23,6 +23,7 @@ import os
 import sys
 import warnings
 
+import numpy as np
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,7 +33,7 @@ MODULE_SCRIPTS = os.path.join(REPO, "module", "scripts")
 if not os.path.isdir(MODULE_SCRIPTS):  # e.g. a sparse checkout with only components/ + scenes/
     sys.exit("module/ is missing in this checkout; the kitchen preview needs it: git sparse-checkout add module")
 sys.path.insert(0, MODULE_SCRIPTS)
-import u_layout  # noqa: E402  (this scene's pure-Python layout)
+import u_layout_v2 as u_layout  # noqa: E402  (this scene's pure-Python layout, v2: bottom table with board)
 import module_rules as mr  # noqa: E402
 import module_view as vw  # noqa: E402
 import module_viewer_mujoco as mv  # noqa: E402
@@ -44,13 +45,14 @@ import franka_cfg  # noqa: E402  (components/franka_panda: the robot's settings,
 
 SCENE_FILE = os.path.join(HERE, "scene.yaml")
 TABLE_RGBA = "0.72 0.74 0.78 1"
+BOARD_RGBA = "0.80 0.66 0.46 1"  # the wooden board on a table v2 (plywood)
 ADAPTER_RGBA = "0.62 0.64 0.68 1"
 # The Panda adapter plate component (mm, origin = plate centre on its bottom face), at u_layout.adapter_pose().
 ADAPTER_STL = os.path.join(u_layout.ADAPTER_DIR, "panda_adapter_v1.stl")
 ROBOT_PREFIX = "panda/"
-# The table component's ready-made STL (mm, origin on the floor at the table centre, front at +y = u_layout's
-# table frame); same type as u_layout.TABLE_TYPE. Read with the module code's STL reader: no extra packages.
-TABLE_STL = os.path.join(REPO, "components", "aluprofil_table", f"alu_table_{u_layout.TABLE_TYPE}_v1.stl")
+# The table component's ready-made STLs (mm, origin on the floor at the table centre, front at +y = u_layout's table
+# frame): per place the version u_layout.TABLE_VERSION says (u_layout.table_stl). Read with the module code's STL
+# reader: no extra packages.
 
 
 def load_scene(path=SCENE_FILE):
@@ -70,7 +72,7 @@ def place(entry, places):
 
 
 def on_height(entry):
-    return 0.0 if entry.get("on", "floor") == "floor" else u_layout.TABLE_TOP
+    return 0.0 if entry.get("on", "floor") == "floor" else u_layout.table_top(entry["on"])
 
 
 def module_frame(m, entry, places):
@@ -111,14 +113,37 @@ def component_parts(components, places, notes):
 
 
 def table_parts(places):
-    """The three tables as MJCF pieces (one mesh asset, one geom per placement), in module_parts()'s format."""
-    tris = pm.read_stl(TABLE_STL) * 0.001  # mm -> m
-    out = dict(assets={"alu_table.stl": pm.stl_bytes(tris)}, meshes=['<mesh name="alu_table" file="alu_table.stl"/>'],
-               world=[], actuators=[])
+    """The three tables as MJCF pieces (one mesh asset per table version, one geom per placement), in
+    module_parts()'s format. Which version stands where: u_layout.TABLE_VERSION (v2 = with the wooden board)."""
+    out = dict(assets={}, meshes=[], world=[], actuators=[])
     for name, x, y, yaw in places:
-        out["world"].append(f'<geom name="{name}" type="mesh" mesh="alu_table" pos="{x} {y} 0" '
-                            f'quat="{pm._f(pm._quat_yaw(yaw))}" rgba="{TABLE_RGBA}" contype="0" conaffinity="0"/>')
+        version = u_layout.TABLE_VERSION.get(name, "v1")
+        mesh = "alu_table_" + version
+        if f"{mesh}.stl" not in out["assets"]:
+            frame, board = split_board(pm.read_stl(u_layout.table_stl(name)) * 0.001, version)  # mm -> m
+            out["assets"][f"{mesh}.stl"] = pm.stl_bytes(frame)
+            out["meshes"].append(f'<mesh name="{mesh}" file="{mesh}.stl"/>')
+            if len(board):
+                out["assets"][f"{mesh}_board.stl"] = pm.stl_bytes(board)
+                out["meshes"].append(f'<mesh name="{mesh}_board" file="{mesh}_board.stl"/>')
+        quat = pm._f(pm._quat_yaw(yaw))
+        out["world"].append(f'<geom name="{name}" type="mesh" mesh="{mesh}" pos="{x} {y} 0" '
+                            f'quat="{quat}" rgba="{TABLE_RGBA}" contype="0" conaffinity="0"/>')
+        if f"{mesh}_board.stl" in out["assets"]:
+            out["world"].append(f'<geom name="{name}_board" type="mesh" mesh="{mesh}_board" pos="{x} {y} 0" '
+                                f'quat="{quat}" rgba="{BOARD_RGBA}" contype="0" conaffinity="0"/>')
     return out
+
+
+def split_board(tris, version):
+    """(aluminium part, wooden board) of a table mesh [m], for colouring only: the board = the triangles lying wholly
+    in its layer on the aluminium top (u_layout.TABLE_TOP .. + TABLE_BOARD[version]); no board -> (tris, empty)."""
+    t = u_layout.TABLE_BOARD.get(version, 0.0)
+    if t <= 0:
+        return tris, tris[:0]
+    z = tris[:, :, 2]
+    board = np.all((z > u_layout.TABLE_TOP - 1e-6) & (z < u_layout.TABLE_TOP + t + 1e-6), axis=1)
+    return tris[~board], tris[board]
 
 
 def adapter_parts(places):
@@ -127,7 +152,7 @@ def adapter_parts(places):
     x, y, yaw = u_layout.adapter_pose(places)
     return dict(assets={"panda_adapter.stl": pm.stl_bytes(tris)},
                 meshes=['<mesh name="panda_adapter" file="panda_adapter.stl"/>'],
-                world=[f'<geom name="panda_adapter" type="mesh" mesh="panda_adapter" pos="{x} {y} {u_layout.TABLE_TOP}" '
+                world=[f'<geom name="panda_adapter" type="mesh" mesh="panda_adapter" pos="{x} {y} {u_layout.table_top(u_layout.ADAPTER_TABLE)}" '
                        f'quat="{pm._f(pm._quat_yaw(yaw))}" rgba="{ADAPTER_RGBA}" contype="0" conaffinity="0"/>'],
                 actuators=[])
 
@@ -144,7 +169,7 @@ def attach_robot(xml, assets, places, panda_xml, notes):
     if not franka_cfg.GRAVITY_ON_ROBOT:
         for body in panda.bodies:
             body.gravcomp = 1.0
-    x, y, z, yaw = u_layout.robot_pose(places)
+    x, y, z, yaw = u_layout.robot_pose(places, u_layout.table_top(u_layout.ADAPTER_TABLE))
     frame = spec.worldbody.add_frame(pos=[x, y, z], quat=list(u_layout.quat_wxyz(yaw)))
     # The scene keeps its own integrator (Menagerie's file asks for implicitfast; the arm holds its pose either way);
     # set it on the Panda too, so attaching reports no conflict (MuJoCo would write it to MUJOCO_LOG.TXT).
@@ -153,7 +178,23 @@ def attach_robot(xml, assets, places, panda_xml, notes):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         spec.attach(panda, frame=frame, prefix=ROBOT_PREFIX)
+        add_finger_extensions(spec)
         return spec.compile(), True
+
+
+def add_finger_extensions(spec):
+    """Track 3's finger extensions (components/gripper) on both Panda fingers, at franka_cfg.FINGER_EXTENSION's pose
+    in each finger's frame (visual only). No file -> nothing added."""
+    ext = getattr(franka_cfg, "FINGER_EXTENSION", None)
+    path = os.path.join(REPO, ext["file"]) if ext else ""
+    if not os.path.isfile(path):
+        return
+    spec.add_mesh(name="finger_extension", file=path, scale=[0.001] * 3)
+    for finger in ("left_finger", "right_finger"):
+        spec.body(ROBOT_PREFIX + finger).add_geom(
+            name=f"{ROBOT_PREFIX}{finger}_extension", type=mujoco.mjtGeom.mjGEOM_MESH, meshname="finger_extension",
+            pos=list(ext["pos"]), quat=list(ext["quat"]), rgba=[0.15, 0.45, 0.85, 1.0], contype=0, conaffinity=0,
+            group=2)
 
 
 def robot_start(model, data):

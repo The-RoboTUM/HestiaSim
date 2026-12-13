@@ -36,19 +36,24 @@ sys.path.insert(0, SCENE_DIR)
 sys.path.insert(0, os.path.join(REPO, "module", "scripts"))
 import module_rules as mr  # noqa: E402  (the module format and its rules)
 import module_view as vw  # noqa: E402  (which parts have a body of their own, where their mesh goes)
-import u_layout  # noqa: E402  (tables, adapter plate, robot pose)
+import u_layout_v2 as u_layout  # noqa: E402  (tables, adapter plate, robot pose; v2: bottom table with board)
+
+sys.path.insert(0, u_layout.FRANKA_DIR)
+import franka_cfg  # noqa: E402  (the Panda's settings, incl. Track 3's finger extensions)
 
 OUT_DIR = os.path.join(HERE, "usd")
 SCENE_FILE = os.path.join(SCENE_DIR, "scene.yaml")
-TABLE_STL = os.path.join(REPO, "components", "aluprofil_table", f"alu_table_{u_layout.TABLE_TYPE}_v1.stl")
 ADAPTER_STL = os.path.join(u_layout.ADAPTER_DIR, "panda_adapter_v1.stl")
 # Isaac Lab's Panda (isaaclab_assets FRANKA_PANDA_CFG): ISAACLAB_NUCLEUS_DIR + Robots/FrankaEmika/franka_panda.usda,
 # for Isaac Sim 6.2 (asset root from Isaac Lab's apps/*.kit). Variants as in components/franka_panda/franka_cfg.py.
 PANDA_USD = ("https://omniverse-content-production.s3-us-west-2.amazonaws.com/Assets/Isaac/6.2/Isaac/IsaacLab/"
              "Robots/FrankaEmika/franka_panda.usda")
 PANDA_VARIANTS = {"Physics": "physx", "Colliders": "convex_hulls"}
+# where the hand's fingers are inside NVIDIA's Panda USD (checked 2026-12-13 in its payloads/base.usda: the same frames
+# as MuJoCo Menagerie's left_finger / right_finger; the finger prims are not instanceable, so a child can be added)
+PANDA_HAND = "Geometry/panda_link0/panda_link1/panda_link2/panda_link3/panda_link4/panda_link5/panda_link6/panda_link7/panda_hand"
 # display colours (as in the MuJoCo preview)
-COLOURS = dict(table=(0.72, 0.74, 0.78), adapter=(0.62, 0.64, 0.68), member=(0.85, 0.85, 0.88),
+COLOURS = dict(table=(0.72, 0.74, 0.78), wood=(0.80, 0.66, 0.46), adapter=(0.62, 0.64, 0.68), member=(0.85, 0.85, 0.88),
                part=(0.86, 0.86, 0.90), board=(0.78, 0.78, 0.75), item=(0.30, 0.55, 0.85), floor=(0.28, 0.30, 0.33))
 
 
@@ -73,7 +78,7 @@ def module_frame(m, entry, places):
     x, y, yaw = place(entry, places)
     members = m["desc"].get("members") or {}
     zmin = min([mem["pose"][2] for mem in members.values() if "pose" in (mem or {})] + [0.0])
-    top = 0.0 if entry.get("on", "floor") == "floor" else u_layout.TABLE_TOP
+    top = 0.0 if entry.get("on", "floor") == "floor" else u_layout.table_top(entry["on"])
     return mr.Frame(x, y, top + mr.frame_height(m) - zmin, yaw)
 
 
@@ -273,14 +278,22 @@ def report(label, pos, yaw):
 def write_static(places):
     """Tables + adapter plate, world frame."""
     stage, _ = new_stage(os.path.join(OUT_DIR, "kitchen_static.usda"), "KitchenStatic")
-    table = mr.read_stl(TABLE_STL) * 0.001
-    for name, x, y, yaw in places:
-        visual(stage, f"/KitchenStatic/{name}", "alu_table", table, COLOURS["table"], (x, y, 0.0), yaw)
-        report(name, (x, y, 0.0), yaw)
+    for name, x, y, yaw in places:  # per place the table version of u_layout.TABLE_VERSION (v2 = with the board)
+        version = u_layout.TABLE_VERSION.get(name, "v1")
+        tris = mr.read_stl(u_layout.table_stl(name)) * 0.001
+        t = u_layout.TABLE_BOARD.get(version, 0.0)  # colour the wooden board on its own (display only)
+        z = tris[:, :, 2]
+        board = np.all((z > u_layout.TABLE_TOP - 1e-6) & (z < u_layout.TABLE_TOP + t + 1e-6), axis=1) if t > 0 else \
+            np.zeros(len(tris), bool)
+        xform(stage, f"/KitchenStatic/{name}", (x, y, 0.0), yaw)
+        visual(stage, f"/KitchenStatic/{name}/frame", f"alu_table_{version}", tris[~board], COLOURS["table"])
+        if board.any():
+            visual(stage, f"/KitchenStatic/{name}/board", f"alu_table_{version}_board", tris[board], COLOURS["wood"])
+        report(f"{name} (table {version}, top {u_layout.table_top(name) * 1000:.0f} mm)", (x, y, 0.0), yaw)
     ax, ay, ayaw = u_layout.adapter_pose(places)
     visual(stage, "/KitchenStatic/PandaAdapter", "panda_adapter", mr.read_stl(ADAPTER_STL) * 0.001,
-           COLOURS["adapter"], (ax, ay, u_layout.TABLE_TOP), ayaw)
-    report("PandaAdapter", (ax, ay, u_layout.TABLE_TOP), ayaw)
+           COLOURS["adapter"], (ax, ay, u_layout.table_top(u_layout.ADAPTER_TABLE)), ayaw)
+    report("PandaAdapter", (ax, ay, u_layout.table_top(u_layout.ADAPTER_TABLE)), ayaw)
     stage.GetRootLayer().Save()
 
 
@@ -459,13 +472,17 @@ def write_view(places, placed, components, robot):
         if comp not in mr.COMPONENTS:
             continue
         x, y, yaw = place(entry, places)
-        z = 0.0 if entry.get("on", "floor") == "floor" else u_layout.TABLE_TOP
+        z = 0.0 if entry.get("on", "floor") == "floor" else u_layout.table_top(entry["on"])
         label = entry.get("name") or f"{comp} {i + 1}"
         visual(stage, f"/World/components/{ident(label)}", comp, mr.component_tris(comp), COLOURS["member"],
                (x, y, z), yaw)
         report(f"component {label} ({comp})", (x, y, z), yaw)
+    ext = getattr(franka_cfg, "FINGER_EXTENSION", None) if robot else None
+    ext_mesh = None
+    if ext and os.path.isfile(os.path.join(REPO, ext["file"])):
+        ext_mesh = mesh_file("gripper01_v2", mr.read_stl(os.path.join(REPO, ext["file"])) * 0.001, (0.15, 0.45, 0.85))
     if robot:
-        x, y, z, yaw = u_layout.robot_pose(places)
+        x, y, z, yaw = u_layout.robot_pose(places, u_layout.table_top(u_layout.ADAPTER_TABLE))
         xform(stage, "/World/Panda", (x, y, z), yaw)
         report("Panda (NVIDIA USD, joint 1 axis)", (x, y, z), yaw)
     path = stage.GetRootLayer().realPath
@@ -479,6 +496,17 @@ def write_view(places, placed, components, robot):
         spec.referenceList.Prepend(Sdf.Reference(PANDA_USD))
         for vset, choice in PANDA_VARIANTS.items():
             spec.variantSelections[vset] = choice
+        if ext_mesh:  # Track 3's finger extensions as children of both fingers (visual only), at franka_cfg's pose
+            w, qx, qy, qz = ext["quat"]
+            for finger in ("panda_leftfinger", "panda_rightfinger"):
+                prim = Sdf.CreatePrimInLayer(layer, f"/World/Panda/{PANDA_HAND}/{finger}/finger_extension")
+                prim.specifier, prim.typeName = Sdf.SpecifierDef, "Xform"
+                prim.referenceList.Prepend(Sdf.Reference(f"./{ext_mesh}"))
+                Sdf.AttributeSpec(prim, "xformOp:translate", Sdf.ValueTypeNames.Double3).default = Gf.Vec3d(*ext["pos"])
+                Sdf.AttributeSpec(prim, "xformOp:orient", Sdf.ValueTypeNames.Quatd).default = Gf.Quatd(w, qx, qy, qz)
+                Sdf.AttributeSpec(prim, "xformOpOrder", Sdf.ValueTypeNames.TokenArray,
+                                  Sdf.VariabilityUniform).default = ["xformOp:translate", "xformOp:orient"]
+            print(f"  finger extensions ({ext['file']}) on panda_leftfinger + panda_rightfinger")
         layer.Save()
 
 
