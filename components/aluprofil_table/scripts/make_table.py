@@ -259,6 +259,7 @@ def build_table(
     lower_rail_mid: bool = False,
     bracket_leg: float = 0.0,
     bracket_rail: float = 0.0,
+    board: float = 0.0,
 ) -> dict[str, trimesh.Trimesh]:
     """Build the table parts. Origin is on the floor, at the table center.
 
@@ -441,6 +442,18 @@ def build_table(
         for m in plate_parts.values():
             m.apply_translation((0, shift, 0))
         parts.update(plate_parts)
+    if board > 0:
+        # wooden board lying on the aluminium top (2026-12-13, the U's bottom table): the whole table's footprint
+        # (length x width), notched around the tall back uprights, which go through it; flush with the frame
+        outline = box(-length / 2, -width / 2, length / 2, width / 2)
+        if tall_back:
+            y_back = back * (width / 2 - h)
+            outline = outline.difference(unary_union([box(x - h, y_back - h, x + h, y_back + h) for x in post_x]))
+        assert outline.is_valid and outline.geom_type == "Polygon", "invalid board outline"
+        top = frame_top + (plate if plate > 0 else 0.0)
+        wood = trimesh.creation.extrude_polygon(outline, board)
+        wood.apply_translation((0, 0, top))
+        parts["board"] = wood
     return parts
 
 
@@ -490,6 +503,7 @@ def build_from_args(args: argparse.Namespace) -> dict[str, trimesh.Trimesh]:
         lower_rail_mid=not args.no_lower_rail_mid,
         bracket_leg=args.bracket_leg,
         bracket_rail=args.bracket_rail,
+        board=args.board,
     )
 
 
@@ -528,6 +542,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--back-plate-radius", type=float, default=0.02, help="Back sheet corner radius [m].")
     parser.add_argument("--plate", type=float, default=0.015, help="Table-top plank thickness [m], 0 to disable.")
     parser.add_argument("--plate-width", type=float, default=0.84, help="Table-top total width (y) [m].")
+    parser.add_argument(
+        "--board", type=float, default=0.0,
+        help="Wooden board on the top, thickness [m] (0 = none; the U's bottom table: 0.015). It covers the whole "
+        "table (length x width) and is notched around the back uprights.",
+    )
     parser.add_argument(
         "--plate-side", choices=("+y", "-y", "center"), default="+y", help="Long edge the top is flush with."
     )
