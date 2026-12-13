@@ -34,6 +34,7 @@ COMPONENTS = {
     "wooden_board v1": dict(file="components/wooden_board/wooden_board_v1_nov26.stl", scale=0.001, lift=0.0),
     "mixer v2": dict(file="components/mixer/mum8_chute_v2.stl", scale=0.001, lift=0.233),
     "container v3": dict(file="components/container/container01_v3.stl", scale=0.001, lift=0.0),
+    "container02 v2": dict(file="components/container02/container02_v2.stl", scale=0.001, lift=0.0),
     # the mixer's bowl as a body of its own (only the USD has it separately; the STL has it baked in). Its points are
     # relative to the mum8 prim (raised 0.233 m); the bowl's bottom is 0.06 m above the mixer's bottom, so lift
     # 0.233 - 0.06 puts its origin at the centre of its bottom (the bowl's frame, see mixer_station.module.yaml)
