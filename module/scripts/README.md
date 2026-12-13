@@ -57,8 +57,9 @@ New module-file fields appear under **Other fields** until `module_view.py` lear
 
 **Shift+Tab** opens the **state monitor** on the right (hidden by default): every value of the live state, grouped
 into Members, Ports and Items (`*` and blue = differs from the state file), and the latest events (state changes, ports opening / closing, reloads, resets).
-It shows the stored state as it is; e.g. `ports.chute.open` stays `yes` from the file even when the chute is closed by
-`open_when` (the open value is derived, see `check_modules.py`).
+It shows the stored state as it is. A value that follows from a rule is not stored: a port's open / closed follows from
+its `open_when` and is shown in the panel's port rows (the state file stored `ports.chute.open` until 2026-12-13, which
+then stayed `yes` even with the chute closed; see `check_modules.py`).
 
 - Mouse: left drag = rotate, right drag = move, scroll = zoom (Shift: horizontal). Backspace = start state, Esc = close.
 - Start view: isometric (azimuth 225 deg, elevation -35.26 deg): +x and +y both point towards you. In the U layout

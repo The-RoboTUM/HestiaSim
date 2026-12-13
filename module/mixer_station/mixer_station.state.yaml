@@ -6,9 +6,6 @@ module: mixer_station
 members:
   mixer: {moved: "no", knob: "O", lever: down, mixer_top: closed, bowl: {contents: []}}
 
-ports:
-  chute: {open: "yes"}                  # because mixer_top: closed
-
 items:
   container:                            # passing through: its home is in the storage module (later)
     class: container
