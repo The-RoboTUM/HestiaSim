@@ -15,7 +15,8 @@
 #   on the side of the U's opening (south), the corner farthest from the Panda.
 # Where the station stands in the kitchen is the scene's business, not this file's.
 #
-# Mixer pose below = the preview's current placement, rewritten in this frame:
+# Mixer pose below: until 2026-12-13 the preview's placement, rewritten in this frame (derivation kept below); since
+# 2026-12-13 moved 97 mm back (+y) for more room in front, so it no longer matches preview_U_table_layout.py:
 #   board on TableLeft at (0, 0.0385), mixer on TableLeft at (0, 0.06) yaw +90  ->  mixer (0, 0.0215) yaw +90
 #   relative to the board centre (preview_U_table_layout.py, MUJOCO_BOARD_ON / MUJOCO_MIXER_ON, 2026-11-29);
 #   in this frame: x = 0.2875 - x_c, y = 0.3815 - y_c, yaw = yaw_c + 180  ->  mixer origin (0.2875, 0.36) yaw -90;
@@ -42,8 +43,9 @@ members:
     component_yaw: -90                  # the mixer CAD inside its frame: its front (CAD +x, bowl side) points to -y.
                                         # CAD origin (bottom, on the bowl axis) at (0.1465, 0.161, 0) in this frame
     on: counter_top
-    pose: [0.141, 0.199, 0.0, 0]        # the mixer frame in station_origin
-    # footprint in station_origin: x 0.141..0.434, y 0.199..0.656
+    pose: [0.141, 0.296, 0.0, 0]        # the mixer frame in station_origin. 2026-12-13: moved back 97 mm (was y 0.199)
+                                        # for more room in front: its back edge 10 mm before the board's back edge
+    # footprint in station_origin: x 0.141..0.434, y 0.296..0.753 (board: y 0..0.763)
     parts:
       mixer_top:                        # the tilting head ("arm" in the first draft; renamed 11.28), turns about a hinge
         states: [closed, open]
@@ -111,6 +113,7 @@ ports:
     direction: both                     # in: put down for the module; out: picked up from it
     capacity: 1                         # one item at a time
     pose: [0.1575, 0.0, 0.0, 0]         # the zone's corner (left-bottom rule) in station_origin
-    size: [0.4175, 0.199]               # x 0.1575..0.575: the part of the board in front of the mixer the Panda reaches
-                                        # (reach test 2026-11-29); y 0..0.199: up to the mixer's foot
+    size: [0.4175, 0.296]               # x 0.1575..0.575: the part of the board in front of the mixer the Panda reaches
+                                        # (reach test 2026-11-29); y 0..0.296: up to the mixer's foot (grew with the
+                                        # mixer moving back, 2026-12-13; was 0.199)
   # more mixer ports later (e.g. the bowl opening when mixer_top is open)

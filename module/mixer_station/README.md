@@ -23,7 +23,7 @@ First module written the ontology's way; if the format works, it becomes the exa
   module stands off it. The board is not a member (11.28 meeting): it only gives the area, and the viewers draw it
   (`shown_as: wooden_board v1`). `task_space: open`.
 - Components: `mixer` v2 (lab machine: Bosch MUMS8ZS60/01); shown under the area: `wooden_board` v1; item passing through:
-  `container` v3
+  `container02` v2 (from Track 3, 2026-12-13; was `container` v3)
 - Ports: `chute` (in: loose solids, liquids), `pickup_zone` (the module's door: items are handed in or out here,
   one at a time)
 - Placed in: `scenes/u_table_layout` (left table), see `scenes/u_table_layout/scene.yaml`
