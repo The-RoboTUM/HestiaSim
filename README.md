@@ -49,7 +49,7 @@ ports) <- **scenes** (where things stand) <- **training** (task). Each level onl
 | one component, e.g. the table | `components/aluprofil_table/scripts/preview_mujoco.py` | mujoco + trimesh & co. (see its README) |
 | one module alone: does its YAML say what we mean? | `module/scripts/preview_module.py mixer_station` | mujoco, pyyaml |
 | all modules in the kitchen, with a focus mode per module | `scenes/u_table_layout/preview_kitchen.py` | mujoco, pyyaml; `module/` in the checkout |
-| the U layout with the Panda and its adapter (and the table drop test) | `scenes/u_table_layout/preview_U_table_layout.py` | mujoco + trimesh & co., a MuJoCo Menagerie Panda |
+| the U layout with the Panda and its adapter (and the table drop test) | `scenes/u_table_layout/preview_U_table_layout.py` | mujoco + trimesh & co. (Panda: `components/franka_panda/mujoco`) |
 | the scene in Isaac Lab | `scenes/u_table_layout/spawn_U_table_layout.py` | Isaac Lab workstation |
 | problems in the module files | `module/scripts/check_modules.py` | pyyaml |
 

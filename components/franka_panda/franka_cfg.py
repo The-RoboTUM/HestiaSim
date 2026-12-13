@@ -7,8 +7,8 @@ as of 2026-11-22 (task HestiaBeansPour-Franka-Pour, Isaac Lab dev checkout, isaa
 are NOT final yet; when the training changes them, update this file (and bump VERSION), ideally by having
 the training import isaac_cfg() from here.
 
-The robot files themselves come with Isaac Lab (isaaclab_assets FRANKA_PANDA_CFG and its USD); nothing is
-copied here. Robot base frame: link0 origin = joint 1 axis on the base's bottom face, +x = robot front.
+The Isaac robot files come with Isaac Lab (isaaclab_assets FRANKA_PANDA_CFG and its USD); the MuJoCo previews
+use the copy of MuJoCo Menagerie's Panda in mujoco/ (see README). Robot base frame: link0 origin = joint 1 axis on the base's bottom face, +x = robot front.
 
 This module imports nothing from Isaac Lab at the top, so the MuJoCo preview can read the values without it.
 """
