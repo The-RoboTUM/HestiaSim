@@ -30,6 +30,22 @@ ARM_EFFORT_LIMIT = {"panda_joint[1-4]": 87.0, "panda_joint[5-7]": 12.0}  # uncha
 ARM_HOME = (-1.07505691, 0.76868522, 0.53213346, -2.93226814, 2.50670838, 1.40047050, 0.21146376)
 GRIPPER_OPEN = 0.04  # m per finger
 
+# Finger extensions from Track 3 (components/gripper, gripper01 v2), bolted onto each of the hand's two fingers
+# (2 x M3 at the top, 1 x M4 cross screw; photos 2026-12-13). One part per finger, the same part on both: the right
+# finger frame is the left one turned 180 deg, which puts it facing the other. Pose of the part's origin (the middle
+# between its two M3 holes, on the tab's inner face) in the finger's frame (MuJoCo Menagerie left_finger /
+# right_finger; z = away from the hand, y = away from the other finger). z from a measurement (2026-12-13): the
+# hand's white housing bottom -> the lowest point of a blue tip = 125 mm (model was 120.6 mm with z 8 mm -> 12.4 mm).
+# y: placed by its bolts, the tab flat on the model finger's outer face (y 26.3 mm; chosen 2026-12-13). The gap
+# between the two blue tips, fully open, is then 73 mm in the sim; measured on the real hand: 78 mm. The difference
+# (2.5 mm per side) most likely comes from the real fingers: silver, angled aluminium fingers, not Franka's standard
+# plastic finger in the model (MuJoCo Menagerie / NVIDIA's USD).
+FINGER_EXTENSION = dict(
+    file="components/gripper/gripper01_v2.stl",  # mm, relative to the repo root
+    pos=(0.0, 0.0263, 0.0124),  # m, in the finger frame (z from H = 125 mm measured; y = tab on the finger's outer face)
+    quat=(0.5, 0.5, 0.5, -0.5),  # w, x, y, z: part -x (to its tip) = finger +z, part +y = finger +x, part +z = finger -y
+)
+
 
 def _per_joint(patterns: dict) -> dict[int, float]:
     """{'panda_joint[1-2]': v, ...} -> {1: v, 2: v, ...} (only the simple [a-b] patterns used above)."""

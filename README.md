@@ -14,7 +14,9 @@ HestiaSim/
 ├── components/        one real object per folder (geometry, drawings, generator scripts, README)
 │   ├── aluprofil_table/   lab table from 80x80 aluminium profiles (generator + previews)
 │   ├── container/         container01 with handle (STL; script to simplify heavy meshes)
-│   ├── franka_panda/      Panda settings used by the pouring training (no robot files)
+│   ├── container02/       container02 with handle, from Track 3 (STEP + STL); the U kitchen's bean container
+│   ├── franka_panda/      Panda settings + MuJoCo Menagerie's Panda for the MuJoCo previews
+│   ├── gripper/           gripper01: Track 3's finger extension for the Franka hand (STEP + STL)
 │   ├── mixer/             mum8 kitchen mixer with chute (STL, IGES, USDA)
 │   └── panda_adapter/     round plate between table top and Panda (generator)
 ├── module/            modules as the Hestia ontology describes them (description, state, plan YAML) + ontology PDF
