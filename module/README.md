@@ -1,12 +1,12 @@
 # Modules
 
-> **Status: first draft (2026-12-03).** The mixer station is the first module written this way. If the format
-> works, it becomes the example for the next modules (e.g. the airfryer). Its status is in
-> `mixer_station/README.md`. Changes are tracked in git history (no `_v<N>` file versions here, unlike
-> `components/`).
+> **Status: draft (first draft 2026-12-03, corrected 2026-12-06).** The mixer station is the first module
+> written this way. If the format works, it becomes the example for the next modules (e.g. the airfryer). Its
+> status is in `mixer_station/README.md`. Changes are tracked in git history (no `_v<N>` file versions here,
+> unlike `components/`).
 >
-> Work happens on the branch `modules/mixer-station`; commit to it directly. Run `git pull --rebase` before
-> you start and before you push. With a sparse checkout, add this folder first: `git sparse-checkout add module`.
+> Work on a branch `<name>/<what>` and merge through a pull request (`../README.md`, "Working with git").
+> With a sparse checkout, add this folder first: `git sparse-checkout add module`.
 
 Hestia modules written down as the Hestia ontology describes them: a **module** is a bounded place with one
 job (a mixer station, a storage cupboard) with its own frame. Reference: `ontology_v0.9.pdf` (draft v0.9,
@@ -26,7 +26,7 @@ preview: `../scenes/u_table_layout/README.md`).
 ```
 module/
 ├── ontology_v0.9.pdf     the ontology (reading copy; R10: it will move to an ontology repo of its own)
-├── mixer_station/        mum8 mixer on the wooden board (first draft)
+├── mixer_station/        mum8 mixer on the wooden board (draft v2)
 │   ├── README.md                   who made it, status, frame, components, ports
 │   ├── mixer_station.module.yaml   description: what the place is
 │   ├── mixer_station.state.yaml    state: what is true now
