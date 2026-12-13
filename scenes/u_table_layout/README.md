@@ -58,7 +58,7 @@ These board, mixer and container positions belong to the MuJoCo preview only and
 | File | Does |
 |---|---|
 | `u_layout.py` | layout **v1**: all positions (pure Python); used by `preview_U_table_layout.py`, `spawn_U_table_layout.py` and the kitchen pour training. Left unchanged |
-| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`. Used by `preview_kitchen.py` and `isaac/export_usd.py` |
+| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`; both side tables reach 345 mm along the bottom table's ends from its front edge (`SIDE_TABLE_OVERLAP`, measured; v1: halfway, 480 mm). Used by `preview_kitchen.py` and `isaac/export_usd.py` |
 | `preview_U_table_layout.py` | MuJoCo preview on a laptop (board, mixer and container visual only, no collision) |
 | `spawn_U_table_layout.py` | Isaac Lab: table USD x3 + mixer USD + adapter USD + Panda |
 | `scene.yaml` | what stands in this kitchen: `modules:` (each points to `module/<name>/`, has state) and `components:` (plain layout, geometry only), each with table, position on it, yaw (first draft) |

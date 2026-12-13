@@ -1,6 +1,7 @@
 """U table layout v2 (2026-12-13): as u_layout.py (v1, left unchanged: the old U-layout preview and the kitchen
 pour training read it), plus one change: the bottom table is aluprofil_table v2 (a 15 mm wooden board on its top, top
-at 695 mm); the two side tables stay v1 (680 mm). Per table: TABLE_VERSION, table_top(), table_stl().
+at 695 mm); the two side tables stay v1 (680 mm). Per table: TABLE_VERSION, table_top(), table_stl(). And both side
+tables reach 345 mm along the bottom table's ends from its front edge (SIDE_TABLE_OVERLAP, measured; v1: halfway).
 Used by preview_kitchen.py and isaac/export_usd.py.
 
 U table layout: three aluprofil tables (type no_brace) in a U, with the mixer and wooden board on the left table.
@@ -30,6 +31,7 @@ Seen from above (bottom table at the back, its front = +y; the left table is at 
          pointing at the robot (CONTAINER_* below)
 
 gap         = space between the bottom table's ends and the side tables (default 0 = touching)
+(v2: side_offset is replaced by SIDE_TABLE_OVERLAP below, 345 mm from the bottom table's front edge; v1 text:)
 side_offset = where the side tables' back ends start, as a fraction of the bottom table's depth
               from its back edge: 0 = in line with the back edge, 0.5 = halfway (default), 1 = front edge
 With three 1800 x 960 tables and side_offset 0.5: overall 3720 x 2280 mm, inside opening 1800 wide.
@@ -165,9 +167,15 @@ def joint1_world(places):
     return to_world(x, y, yaw, *JOINT1_IN_PLATE)
 
 
-def placements(length: float = TABLE_LENGTH, width: float = TABLE_WIDTH, gap: float = 0.0, side_offset: float = 0.5):
+# Both side tables reach 345 mm along the bottom table's ends, counted from its FRONT edge (measured 2026-12-13): their
+# ends start 960 - 345 = 615 mm from its back edge (v1: halfway, 480 mm).
+SIDE_TABLE_OVERLAP = 0.345  # m, bottom table's front edge -> where a side table's end starts (along the bottom table's depth)
+
+
+def placements(length: float = TABLE_LENGTH, width: float = TABLE_WIDTH, gap: float = 0.0,
+               overlap: float = SIDE_TABLE_OVERLAP):
     side_x = length / 2 + gap + width / 2  # side table centre: outside the bottom table's ends
-    side_y = -width / 2 + side_offset * width + length / 2  # its back end at side_offset of the depth
+    side_y = width / 2 - overlap + length / 2  # its end 'overlap' behind the bottom table's front edge (+y)
     return [
         ("TableBottom", 0.0, 0.0, 0.0),
         ("TableLeft", side_x, side_y, 90.0),  # at +x; its front (+y) turned to -x: faces the inside
