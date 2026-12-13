@@ -3,8 +3,10 @@ plain components (geometry only).
 
 Overview level (all modules in the kitchen); module/scripts/preview_module.py is the detail level (one module alone).
 Geometry: the aluprofil table component (components/aluprofil_table, its STL, the type u_layout.py uses) at the
-three U placements; members and items from components/ through the module code (module/scripts). What stands where: scene.yaml. No robot yet: the MuJoCo Panda is not in this repo
-(open point). Dependencies: mujoco, pyyaml.
+three U placements; members and items from components/ through the module code (module/scripts). What stands where: scene.yaml.
+Robot: the Franka Panda on its adapter plate where u_layout.py puts it (infrastructure like the tables, in no module):
+MuJoCo Menagerie's Panda (components/franka_panda/mujoco) with the components/franka_panda settings, upright scene
+pose (u_layout.ROBOT_SCENE_POSE); --no-robot leaves it out. Dependencies: mujoco, pyyaml.
 
     cd scenes/u_table_layout
     uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py
@@ -19,6 +21,7 @@ import argparse
 import collections
 import os
 import sys
+import warnings
 
 import yaml
 
@@ -36,8 +39,15 @@ import module_viewer_mujoco as mv  # noqa: E402
 import preview_module as pm  # noqa: E402  (module parts, markers, state handling)
 import mujoco  # noqa: E402
 
+sys.path.insert(0, u_layout.FRANKA_DIR)
+import franka_cfg  # noqa: E402  (components/franka_panda: the robot's settings, no Isaac imports)
+
 SCENE_FILE = os.path.join(HERE, "scene.yaml")
 TABLE_RGBA = "0.72 0.74 0.78 1"
+ADAPTER_RGBA = "0.62 0.64 0.68 1"
+# The Panda adapter plate component (mm, origin = plate centre on its bottom face), at u_layout.adapter_pose().
+ADAPTER_STL = os.path.join(u_layout.ADAPTER_DIR, "panda_adapter_v1.stl")
+ROBOT_PREFIX = "panda/"
 # The table component's ready-made STL (mm, origin on the floor at the table centre, front at +y = u_layout's
 # table frame); same type as u_layout.TABLE_TYPE. Read with the module code's STL reader: no extra packages.
 TABLE_STL = os.path.join(REPO, "components", "aluprofil_table", f"alu_table_{u_layout.TABLE_TYPE}_v1.stl")
@@ -111,6 +121,66 @@ def table_parts(places):
     return out
 
 
+def adapter_parts(places):
+    """The Panda adapter plate as MJCF pieces (visual only, like the tables), on the table top."""
+    tris = pm.read_stl(ADAPTER_STL) * 0.001  # mm -> m
+    x, y, yaw = u_layout.adapter_pose(places)
+    return dict(assets={"panda_adapter.stl": pm.stl_bytes(tris)},
+                meshes=['<mesh name="panda_adapter" file="panda_adapter.stl"/>'],
+                world=[f'<geom name="panda_adapter" type="mesh" mesh="panda_adapter" pos="{x} {y} {u_layout.TABLE_TOP}" '
+                       f'quat="{pm._f(pm._quat_yaw(yaw))}" rgba="{ADAPTER_RGBA}" contype="0" conaffinity="0"/>'],
+                actuators=[])
+
+
+def attach_robot(xml, assets, places, panda_xml, notes):
+    """The scene with MuJoCo Menagerie's Panda attached at u_layout.robot_pose() (joint 1 on the adapter), names
+    prefixed 'panda/', gravity compensated on its bodies (franka_cfg: gravity off on the robot, as in Isaac Lab).
+    Returns (model, robot attached?). No panda.xml -> the scene without the robot and a note."""
+    if not os.path.isfile(panda_xml):
+        notes.append(f"Panda model not found: {panda_xml} (set HESTIA_PANDA_MJCF or --panda-xml); no robot")
+        return mujoco.MjModel.from_xml_string(xml, assets), False
+    spec = mujoco.MjSpec.from_string(xml, assets=assets)
+    panda = mujoco.MjSpec.from_file(panda_xml)
+    if not franka_cfg.GRAVITY_ON_ROBOT:
+        for body in panda.bodies:
+            body.gravcomp = 1.0
+    x, y, z, yaw = u_layout.robot_pose(places)
+    frame = spec.worldbody.add_frame(pos=[x, y, z], quat=list(u_layout.quat_wxyz(yaw)))
+    # The scene keeps its own integrator (Menagerie's file asks for implicitfast; the arm holds its pose either way);
+    # set it on the Panda too, so attaching reports no conflict (MuJoCo would write it to MUJOCO_LOG.TXT).
+    panda.option.integrator = spec.option.integrator
+    # Harmless note, silenced: the Panda loads its own meshes (no asset dict).
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        spec.attach(panda, frame=frame, prefix=ROBOT_PREFIX)
+        return spec.compile(), True
+
+
+def robot_start(model, data):
+    """franka_cfg's arm servo (stiffness, damping, force limit) on actuator1..7; joints and their actuator targets in
+    the scene pose u_layout.ROBOT_SCENE_POSE, fingers open (u_layout.ROBOT_SCENE_GRIPPER)."""
+    p = ROBOT_PREFIX
+    for name, (kp, kd, force) in franka_cfg.mujoco_settings()["gains"].items():  # f = kp*(target-q) - kd*qdot
+        a = model.actuator(p + name).id
+        model.actuator_gainprm[a, 0] = kp
+        model.actuator_biasprm[a, :3] = (0.0, -kp, -kd)
+        model.actuator_forcerange[a] = (-force, force)
+        model.actuator_forcelimited[a] = 1
+    targets = {f"joint{i}": q for i, q in enumerate(u_layout.ROBOT_SCENE_POSE, start=1)}
+    targets.update(finger_joint1=u_layout.ROBOT_SCENE_GRIPPER, finger_joint2=u_layout.ROBOT_SCENE_GRIPPER)
+    for name, value in targets.items():
+        j = model.joint(p + name).id
+        data.qpos[model.jnt_qposadr[j]] = value
+        for a in range(model.nu):  # the actuator driving this joint gets the same target
+            if model.actuator_trntype[a] == mujoco.mjtTrn.mjTRN_JOINT and model.actuator_trnid[a, 0] == j:
+                data.ctrl[a] = value
+    # Menagerie's gripper actuator (actuator8) drives both fingers through a tendon: 255 = fully open
+    a = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, p + "actuator8")
+    if a >= 0:
+        data.ctrl[a] = 255.0
+    mujoco.mj_forward(model, data)
+
+
 def build(args):
     places = u_layout.placements()
     view = dict(module_view=True, frame=False, boundary=True)
@@ -133,9 +203,15 @@ def build(args):
     if not entries:
         notes.append("no module placed (add one under modules: in scene.yaml)")
     comp_parts, comp_labels = component_parts(components, places, notes)
-    xml, assets = pm.scene_xml("u_kitchen", [table_parts(places), comp_parts] + parts_list, floor_half=3.0)
-    model = mujoco.MjModel.from_xml_string(xml, assets)
+    infra = [table_parts(places)] + ([] if args.no_robot else [adapter_parts(places)])
+    xml, assets = pm.scene_xml("u_kitchen", infra + [comp_parts] + parts_list, floor_half=3.0)
+    if args.no_robot:
+        model, robot = mujoco.MjModel.from_xml_string(xml, assets), False
+    else:
+        model, robot = attach_robot(xml, assets, places, args.panda_xml, notes)
     data = mujoco.MjData(model)
+    if robot:
+        robot_start(model, data)
     events = collections.deque(maxlen=20)
     ctxs = []
     for m, fr, parts in entries:
@@ -147,7 +223,7 @@ def build(args):
     for n in notes:
         print("[NOTE]", n)
     return dict(model=model, data=data, view=view, ctxs=ctxs, events=events, args=args,
-                components=comp_labels, notes=notes)
+                components=comp_labels, notes=notes, robot=robot)
 
 
 def set_see_through_off(c):
@@ -322,10 +398,14 @@ def main():
     p.add_argument("--scene", default=SCENE_FILE, help="scene file to load (default: scene.yaml next to this script)")
     p.add_argument("--focus", default="", help="start in focus mode on this module (e.g. mixer_station)")
     p.add_argument("--monitor", action="store_true", help="--snapshot only: include the state monitor")
+    p.add_argument("--no-robot", action="store_true", help="leave the Panda and its adapter plate out")
+    p.add_argument("--panda-xml", default=u_layout.PANDA_MJCF, help="MuJoCo Panda model (default: components/franka_panda/mujoco/panda.xml)")
     args = p.parse_args()
     k = build(args)
+    robot = (f"Panda on its adapter (components/franka_panda {franka_cfg.VERSION} settings, scene pose)"
+             if k["robot"] else "no robot")
     print(f"[INFO] kitchen from scene.yaml: modules {', '.join(c['m']['name'] for c in k['ctxs']) or '-'}; "
-          f"{len(k['components'])} plain component(s); no robot (MuJoCo Panda not in this repo yet)")
+          f"{len(k['components'])} plain component(s); {robot}")
     if args.snapshot:
         snapshot(k, args.snapshot)
     else:
