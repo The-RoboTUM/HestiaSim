@@ -1,8 +1,40 @@
-# Gripper 01 (finger extension)
+# Gripper 01 and 02 (finger extension)
 
 Finger extension from Track 3 (2026-12-13): a printed part bolted onto each of the Franka hand's two fingers, so the
 fingers reach further down. One part per finger, the same part on both (the second one turned 180 deg to face the
 first), as on the real hand (photos 2026-12-13).
+
+**gripper02 is the part on the hand since 2026-12-18** and the one the simulators and the dashboard show
+(`FINGER_EXTENSION` in `components/franka_panda/franka_cfg.py`). gripper01 is kept for reference.
+
+## gripper02 (current)
+
+| Version | File | Made by | What changed |
+|---|---|---|---|
+| v1 | `gripper02_v1.stp` (STEP, mm) | Track 3 (STEP author field "sky4o"); received 2026-12-18 as `Gripper - 2.0.stp` | CAD original, one solid. Origin at one corner of the part |
+| **v2 (current)** | `gripper02_v2.stl` (mm, 60 KB, 1 192 triangles) | converted from v1 (2026-12-18) | **STL for the simulators**: origin moved to the mounting point (as gripper01 v2); axes as in v1; shape unchanged (closed solid) |
+
+- Origin and front (v2): the same convention as gripper01 v2: the middle between the two bolt holes, on the inner
+  face of the mounting tab. x = along the part, its tip at x = -109.2 mm; y = across (30 mm wide, centred);
+  z = from the tab towards the gripping side (z -10 .. 30.1 mm)
+- Size: 113.2 x 30 x 40.1 mm; volume 58.6 cm³ (centre of mass (-54.6, 0, 14.8) mm in v2)
+- Against gripper01: **11.0 mm shorter from the bolt holes to the tip** (109.2 instead of 120.2 mm), the two holes
+  in the tab are Ø4.2 mm instead of Ø3.2 mm (still 12 mm apart), the cross screw hole (Ø4.3 mm, Ø8 mm recess) is
+  33.1 mm from them instead of 33.7 mm
+- On the Panda: placed with gripper01's mounting pose, unchanged (same holes on the same finger). The tips therefore
+  end 11.0 mm higher in the model. **Not measured on the real hand yet**: gripper01's height was set from
+  H = 125 mm (housing bottom -> tip); the same measurement with gripper02 should read about 114 mm.
+
+```bash
+cd components/aluprofil_table/scripts
+uv run --no-project --with trimesh --with cascadio --with scipy python cad_to_mesh.py \
+    ../../gripper/gripper02_v1.stp ../../gripper/gripper02_v2.stl --unit mm --out-unit mm --origin 109.19 15 -35.1
+```
+
+(109.19, 15, -35.1) mm in v1 = the middle between the two holes on the tab's inner face, from the STEP's cylinder
+faces (holes Ø4.2 at x 109.19, y 9 and 21, through the tab z -45.1 .. -35.1).
+
+## gripper01
 
 | Version | File | Made by | What changed |
 |---|---|---|---|
