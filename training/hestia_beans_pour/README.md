@@ -75,7 +75,8 @@ with **Isaac Sim's PhysX** (`isaaclab_physx.physics.PhysxCfg`, 240 Hz physics, 3
 `isaacsim` extra like the pour task:
 
 - **Looks vs. physics (read this before changing geometry):** what you **see** are the components' own STL files
-  from the repository, 1:1 (tables `alu_table_no_brace_v1`, board `wooden_board_v1_nov26`, adapter
+  from the repository, 1:1 (tables per version of layout v2: side tables `alu_table_no_brace_v1`, bottom table
+  `alu_table_no_brace_v2`; board `wooden_board_v1_nov26`, adapter
   `panda_adapter_v1`, container `container01_v3`, mixer `mum8_chute_v2.usda`). They are **visual only**, with no
   collision. What **collides** are **simplified boxes** generated in `layout.py` (`kitchen_statics_usda`,
   `container_collider_boxes`, `MIXER_COLLIDER_BOXES`); they are invisible while the meshes are shown. Keep it that
@@ -86,11 +87,14 @@ with **Isaac Sim's PhysX** (`isaaclab_physx.physics.PhysxCfg`, 240 Hz physics, 3
   copy. `env.visual_meshes=false` shows the collider boxes instead (to check the collisions). If a component's STL
   changes, update the path in `visual_meshes.VISUAL_PARTS`; if its shape changes, update the boxes in `layout.py`
   too.
-- **Scene:** the three tables of the U, the Panda on its adapter plate on the left table in the scene's mounting pose
-  (x 1.181, y 0.244, z 0.69 m, facing +135°), the wooden board (575 × 763 × 19 mm, centre x 1.3415, y 0.90 m) on the
-  left table, and the mixer (v2, Mana) on the board (x 1.32, y 0.90 m, bottom at z 0.699 m). All poses are read from
-  `scenes/u_table_layout/u_layout.py` at start-up. The tables, the board and the adapter collide as boxes generated
-  from the same layout. The mixer's colliders are boxes too, so the chute hole stays open (the USD's convex
+- **Scene:** the three tables of the U in **layout v2** (`scenes/u_table_layout/u_layout_v2.py`, since 2026-12-19;
+  before: v1, `u_layout.py`): the bottom table is `aluprofil_table` v2 (15 mm wooden board on its top, top at 695 mm,
+  no back sheet), the two side tables are v1 (top at 680 mm) and reach 345 mm along the bottom table's ends from its
+  front edge. The Panda stands on its adapter plate on the left table in the scene's mounting pose
+  (x 1.131, y 0.304, z 0.69 m, facing +135°), the wooden board (575 × 763 × 19 mm, centre x 1.3415, y 1.035 m) lies on
+  the left table, and the mixer (v2, Mana) on the board (x 1.32, y 1.035 m, bottom at z 0.699 m). All poses are read
+  from `u_layout_v2.py` at start-up. The tables (per version: the bottom table's wooden board is one more box, it has
+  no back sheet box), the board and the adapter collide as boxes generated from the same layout. The mixer's colliders are boxes too, so the chute hole stays open (the USD's convex
   decomposition closes it). The bowl and lid are part of one kinematic body.
 - **Robot:** the pour task's Franka unchanged (`pour_env_cfg._robot_cfg()`: same USD, collision proxies, gains, gravity
   off). It starts in the scene's home pose. The actions are the same: filtered relative joint deltas plus a binary
@@ -107,7 +111,7 @@ with **Isaac Sim's PhysX** (`isaaclab_physx.physics.PhysxCfg`, 240 Hz physics, 3
   container hangs ~10 cm beside the fingers and only the pads' friction keeps it from twisting about the finger axis:
   with 1.5 the loaded container swung to ~30° while lifting, with 3.0 it stays within ~5°. (Torsional patch friction,
   `layout.HANDLE_TORSIONAL_PATCH_RADIUS`, is also set on the handle and the pads but has no measurable effect.)
-  It stands on the board in front of the mixer (x 1.06, y 0.90 m, z 0.699 m), its sides parallel to the board's
+  It stands on the board in front of the mixer (x 1.06, y 1.035 m, z 0.699 m), its sides parallel to the board's
   edges and the handle on the side facing the robot (yaw −90°).
   The gripper (max. 80 mm) cannot span the box, so the robot **grasps the handle from above**, fingers closing
   across its 20 mm width, 20 mm below the rim (`layout.HANDLE_GRASP_POINT`).
@@ -133,7 +137,7 @@ with **Isaac Sim's PhysX** (`isaaclab_physx.physics.PhysxCfg`, 240 Hz physics, 3
 
 On the wooden board on the left table, in front of the mixer, **sides parallel to the board's edges, handle on the
 side facing the robot** (yaw −90° in the env frame: the handle points across the board, towards the robot's
-corner). Env frame: x 1.06 m, y 0.90 m, on the board top at z 0.699 m.
+corner). Env frame: x 1.06 m, y 1.035 m, on the board top at z 0.699 m.
 
 | | distance |
 | --- | --- |
@@ -142,9 +146,9 @@ corner). Env frame: x 1.06 m, y 0.90 m, on the board top at z 0.699 m.
 | closest footprint corner → board edge at the table front | 4.0 cm |
 | footprint → mixer's base plate | 3.9 cm |
 
-The robot grasps the handle at x 1.0600 m, y 0.8125 m, z 0.749 m (env frame), 0.581 m from its joint-1 axis. The
+The robot grasps the handle at x 1.0600 m, y 0.9475 m, z 0.749 m (env frame), 0.647 m from its joint-1 axis. The
 numbers come from `layout.placement_report()`; the spot is set by `BOARD_ON` and `CONTAINER_ON_BOARD` in
-`scenes/u_table_layout/u_layout.py`. The ±5 mm / ±3° placement noise keeps it on the board and clear of the
+`scenes/u_table_layout/u_layout_v2.py`. The ±5 mm / ±3° placement noise keeps it on the board and clear of the
 mixer.
 
 ### Setting up the real kitchen (sim-to-real)
@@ -160,8 +164,8 @@ from `layout.real_setup_report()`, which reads the same poses as the simulation.
 
 | Object | What to measure | mm |
 | --- | --- | --- |
-| **Robot** (Panda on the Ø350 × 10 mm adapter plate) | plate edge → near end / → front edge | 75 / 100 |
-| | joint-1 axis → near end / → front edge | 244 / 281 |
+| **Robot** (Panda on the Ø350 × 10 mm adapter plate) | plate edge → near end / → front edge | 0 (flush) / 50 |
+| | joint-1 axis → near end / → front edge | 169 / 231 |
 | | base height (table top 680 + plate 10) | 690 |
 | | facing: turned 45° from "along the table, away from the near end" towards "straight out over the front edge" (diagonally into the U) | — |
 | | start pose (rad): 0, 0, 0, −1.5708, 0, 1.5708, −0.7853; gripper open | — |
@@ -181,8 +185,8 @@ from `layout.real_setup_report()`, which reads the same poses as the simulation.
 
 Tolerances the policy was trained with: container ±5 mm / ±3°, mixer ±5 mm / ±2°, robot start joints ±0.03 rad.
 Place things more precisely than that. The robot's base had **no** noise in training, so mount the adapter and the
-robot exactly. The 690 mm base height assumes the real table top is at 680 mm; check it, because every height in the
-policy (grasp, lift, chute) is measured from it.
+robot exactly. The 690 mm base height assumes the real left table's top is at 680 mm; check it, because every height
+in the policy (grasp, lift, chute) is measured from it. (The bottom table, with its wooden board, is at 695 mm.)
 
 ### Training in two phases (motions first, then beans)
 

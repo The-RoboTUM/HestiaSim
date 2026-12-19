@@ -5,8 +5,10 @@
 
 """Hestia kitchen geometry for the kitchen beans-pour task (pure Python, no Isaac imports).
 
-Every table, board, robot, mixer and container position comes from ``scenes/u_table_layout/u_layout.py`` (the single
-source of truth of the U table layout), so the training always matches the scene. This module only adds what the task
+Every table, board, robot, mixer and container position comes from ``scenes/u_table_layout/u_layout_v2.py`` (layout
+v2, the single source of truth of the U table layout: bottom table ``aluprofil_table`` v2 with its 15 mm wooden board,
+top at 695 mm; side tables v1, 680 mm; side tables 345 mm along the bottom table's ends), so the training always
+matches the scene. (Until 2026-12-19 it read layout v1, ``u_layout.py``.) This module only adds what the task
 needs on top:
 
 * the bean container (``components/container``, container01 v2) as box colliders (it stands on the wooden board on
@@ -43,14 +45,18 @@ from pathlib import Path
 ##
 
 
+U_LAYOUT_FILE = Path("scenes") / "u_table_layout" / "u_layout_v2.py"
+"""The U table layout the task reads (layout v2), relative to the repository root."""
+
+
 def hestia_sim_root() -> Path:
     """Root of the HestiaSim repository (override with the ``HESTIA_SIM_ROOT`` environment variable)."""
     configured = os.environ.get("HESTIA_SIM_ROOT")
     # .../HestiaSim/training/hestia_beans_pour/src/hestia_beans_pour/tasks/kitchen_pour/layout.py
     root = Path(configured).expanduser().resolve() if configured else Path(__file__).resolve().parents[6]
-    if not (root / "scenes" / "u_table_layout" / "u_layout.py").is_file():
+    if not (root / U_LAYOUT_FILE).is_file():
         raise FileNotFoundError(
-            f"HestiaSim repository not found at {root} (expected scenes/u_table_layout/u_layout.py). The kitchen task "
+            f"HestiaSim repository not found at {root} (expected {U_LAYOUT_FILE.as_posix()}). The kitchen task "
             "reads the U table layout from the repository; install the project editable (uv sync does) or set "
             "HESTIA_SIM_ROOT=<path to HestiaSim>."
         )
@@ -59,9 +65,9 @@ def hestia_sim_root() -> Path:
 
 @lru_cache(maxsize=1)
 def u_layout():
-    """The scene's ``u_layout`` module, loaded from its file (no ``sys.path`` changes)."""
-    path = hestia_sim_root() / "scenes" / "u_table_layout" / "u_layout.py"
-    spec = importlib.util.spec_from_file_location("hestia_u_layout", path)
+    """The scene's layout module (:data:`U_LAYOUT_FILE`, v2), loaded from its file (no ``sys.path`` changes)."""
+    path = hestia_sim_root() / U_LAYOUT_FILE
+    spec = importlib.util.spec_from_file_location("hestia_u_layout_v2", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -243,6 +249,7 @@ class KitchenLayout:
     """All poses the task needs, in the env (= U-layout world) frame."""
 
     table_top: float
+    """Top of the robot's table (the left table, v1: 680 mm) [m]; the bottom table (v2) is 15 mm higher."""
     support_top: float
     """Top of the wooden board [m]: the mixer and the container stand on it."""
     board_pos: tuple[float, float, float]
@@ -286,18 +293,20 @@ class KitchenLayout:
 
 @lru_cache(maxsize=1)
 def kitchen_layout() -> KitchenLayout:
-    """Resolve the task poses from ``u_layout`` (scene defaults: no gap, side offset 0.5)."""
+    """Resolve the task poses from the scene's layout v2 (scene defaults: no gap, side tables 345 mm along the bottom
+    table's ends)."""
     lay = u_layout()
     places = lay.placements(lay.TABLE_LENGTH, lay.TABLE_WIDTH)
-    rx, ry, rz, ryaw = lay.robot_pose(places, lay.TABLE_TOP)
+    robot_table_top = lay.table_top(lay.ADAPTER_TABLE)
+    rx, ry, rz, ryaw = lay.robot_pose(places, robot_table_top)
     mx, my, myaw = lay.mixer_pose(places)
     bx, by, byaw = lay.board_pose(places)
     cx, cy, cyaw = lay.container_pose(places)
     top = lay.board_top()
     return KitchenLayout(
-        table_top=lay.TABLE_TOP,
+        table_top=robot_table_top,
         support_top=top,
-        board_pos=(bx, by, lay.TABLE_TOP),
+        board_pos=(bx, by, lay.table_top(lay.BOARD_ON[0])),
         board_yaw_deg=byaw,
         robot_pos=(rx, ry, rz),
         robot_yaw_deg=ryaw,
@@ -319,11 +328,19 @@ _ALU = (0.75, 0.77, 0.80)
 _SHEET = (0.12, 0.13, 0.14)
 _ADAPTER = (0.35, 0.35, 0.38)
 _BOARD = (0.93, 0.93, 0.90)
+_TABLE_BOARD = (0.80, 0.66, 0.46)  # wooden board of a table v2 (as in scenes/u_table_layout/preview_kitchen.py)
+
+TABLE_BACK_SHEET = {"v1": True, "v2": False}
+"""Per table version (components/aluprofil_table/README.md): v1 has the 420 mm back sheet, v2 has none."""
 
 
-def _table_boxes(length: float, width: float, top: float):
+def _table_boxes(length: float, width: float, top: float, board: float = 0.0, back_sheet: bool = True):
     """Boxes of one aluprofil table in its own frame (front = +y), following make_table.py's defaults: 80 mm
-    profiles, 85 mm feet, 840 mm top flush with the front, 3 tall back uprights with crossbar and back sheet."""
+    profiles, 85 mm feet, 840 mm top flush with the front, 3 tall back uprights with crossbar and back sheet.
+
+    ``top`` = the aluminium top's surface. ``board`` > 0 (table v2): a wooden board of that thickness on it, over the
+    whole 1800 x 960 footprint (its 80 x 80 mm notches around the back uprights are left out: the uprights fill them).
+    ``back_sheet`` False (table v2): no back sheet."""
     s, h = 0.08, 0.04
     plate, plate_w = 0.015, 0.84
     frame_top = top - plate
@@ -333,9 +350,14 @@ def _table_boxes(length: float, width: float, top: float):
         ("rail_front", (0.0, width / 2 - h, frame_top - h), (length, s, s), _ALU),
         ("rail_back", (0.0, -width / 2 + h, frame_top - h), (length, s, s), _ALU),
         ("crossbar", (0.0, -width / 2 + h, back_top + h), (length, s, s), _ALU),
-        # back sheet on the inner face of the uprights, 420 mm high, top 50 mm above the crossbar
-        ("back_sheet", (0.0, -width / 2 + s + 0.005, back_top + s + 0.05 - 0.21), (length, 0.01, 0.42), _SHEET),
     ]
+    if back_sheet:
+        # back sheet on the inner face of the uprights, 420 mm high, top 50 mm above the crossbar
+        boxes.append(
+            ("back_sheet", (0.0, -width / 2 + s + 0.005, back_top + s + 0.05 - 0.21), (length, 0.01, 0.42), _SHEET)
+        )
+    if board > 0.0:
+        boxes.append(("board", (0.0, 0.0, top + board / 2), (length, width, board), _TABLE_BOARD))
     for k, x in enumerate((-length / 2 + h, 0.0, length / 2 - h)):
         boxes.append((f"leg_front_{k}", (x, width / 2 - h, (frame_top - s) / 2), (s, s, frame_top - s), _ALU))
         boxes.append((f"upright_{k}", (x, -width / 2 + h, back_top / 2), (s, s, back_top), _ALU))
@@ -362,8 +384,10 @@ def _visual_reference(name: str, usd_path: str, translate, yaw: float) -> list[s
 def kitchen_statics_usda(visuals: dict[str, str] | None = None) -> str:
     """USD text of the static U layout: box colliders of the three tables, the wooden board and the Panda adapter.
 
-    ``visuals`` (``{"table", "board", "adapter": USD path}``, from :func:`visual_meshes.visual_mesh_paths`): add the
-    components' real meshes for looks and hide the collider boxes (they keep colliding). ``None``: visible boxes."""
+    Each table gets the boxes of its version (``TABLE_VERSION`` of the layout: the bottom table is v2, with its wooden
+    board and without the back sheet). ``visuals`` (``{"table_v1", "table_v2", "board", "adapter": USD path}``, from
+    :func:`visual_meshes.visual_mesh_paths`): add the components' real meshes for looks and hide the collider boxes
+    (they keep colliding). ``None``: visible boxes."""
     hidden = '        token visibility = "invisible"' if visuals else None
     lay = u_layout()
     places = lay.placements(lay.TABLE_LENGTH, lay.TABLE_WIDTH)
@@ -399,21 +423,27 @@ def kitchen_statics_usda(visuals: dict[str, str] | None = None) -> str:
         )
 
     for table, tx, ty, tyaw in places:
-        for part, (px, py, pz), size, color in _table_boxes(lay.TABLE_LENGTH, lay.TABLE_WIDTH, lay.TABLE_TOP):
+        version = lay.TABLE_VERSION[table]
+        parts = _table_boxes(
+            lay.TABLE_LENGTH, lay.TABLE_WIDTH, lay.TABLE_TOP, lay.TABLE_BOARD[version], TABLE_BACK_SHEET[version]
+        )
+        for part, (px, py, pz), size, color in parts:
             wx, wy = lay.to_world(tx, ty, tyaw, px, py)
             cube(f"{table}_{part}", (wx, wy, pz), tyaw, size, color)
 
     bx, by, byaw = lay.board_pose(places)
+    board_table_top = lay.table_top(lay.BOARD_ON[0])
     cube(
         "WoodenBoard",
-        (bx, by, lay.TABLE_TOP + lay.BOARD_THICKNESS / 2),
+        (bx, by, board_table_top + lay.BOARD_THICKNESS / 2),
         byaw,
         (lay.BOARD_SIZE[0], lay.BOARD_SIZE[1], lay.BOARD_THICKNESS),
         _BOARD,
     )
 
     ax, ay, _ = lay.adapter_pose(places)
-    az = lay.TABLE_TOP + lay.ADAPTER_THICKNESS / 2
+    adapter_table_top = lay.table_top(lay.ADAPTER_TABLE)
+    az = adapter_table_top + lay.ADAPTER_THICKNESS / 2
     lines.extend(
         [
             '    def Cylinder "PandaAdapter" (',
@@ -434,10 +464,13 @@ def kitchen_statics_usda(visuals: dict[str, str] | None = None) -> str:
     if visuals:
         # the components' meshes, at the same poses as in the scene (all STL origins = bottom centre, see READMEs)
         for table, tx, ty, tyaw in places:
-            lines.extend(_visual_reference(f"{table}_visual", visuals["table"], (tx, ty, 0.0), tyaw))
-        lines.extend(_visual_reference("WoodenBoard_visual", visuals["board"], (bx, by, lay.TABLE_TOP), byaw))
+            mesh = visuals[f"table_{lay.TABLE_VERSION[table]}"]
+            lines.extend(_visual_reference(f"{table}_visual", mesh, (tx, ty, 0.0), tyaw))
+        lines.extend(_visual_reference("WoodenBoard_visual", visuals["board"], (bx, by, board_table_top), byaw))
         ax, ay, ayaw = lay.adapter_pose(places)
-        lines.extend(_visual_reference("PandaAdapter_visual", visuals["adapter"], (ax, ay, lay.TABLE_TOP), ayaw))
+        lines.extend(
+            _visual_reference("PandaAdapter_visual", visuals["adapter"], (ax, ay, adapter_table_top), ayaw)
+        )
     lines.extend(["}", ""])
     return "\n".join(lines)
 
@@ -602,7 +635,8 @@ def real_setup_report() -> str:
         """Env point -> (distance from the near end, distance from the front edge) [mm]."""
         dx, dy = x - tx, y - ty
         along, depth = c * dx + s * dy, -s * dx + c * dy  # table frame: along = length, depth = +y to the front
-        return 1000 * (along + u.TABLE_LENGTH / 2), 1000 * (u.TABLE_WIDTH / 2 - depth)
+        # rounded to a micrometre (+ 0.0) so that a flush edge prints as 0, not -0
+        return round(1000 * (along + u.TABLE_LENGTH / 2), 3) + 0.0, round(1000 * (u.TABLE_WIDTH / 2 - depth), 3) + 0.0
 
     def env(point_local, origin, yaw_deg):
         cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))

@@ -28,22 +28,24 @@ def layout():
 
 def test_poses_match_the_u_scene(layout):
     k = layout.kitchen_layout()
-    # values of scenes/u_table_layout/README.md
-    assert k.robot_pos == pytest.approx((1.181, 0.244, 0.69), abs=1e-3)
+    # values of scenes/u_table_layout/README.md (layout v2: side tables 345 mm along the bottom table's ends)
+    assert layout.U_LAYOUT_FILE.name == "u_layout_v2.py"
+    assert k.robot_pos == pytest.approx((1.131, 0.304, 0.69), abs=1e-3)
     assert k.robot_yaw_deg == pytest.approx(135.0)
     assert k.robot_home == pytest.approx((0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853))
+    assert k.table_top == pytest.approx(0.68)  # the robot's (left) table is v1
     assert k.support_top == pytest.approx(0.68 + 0.019)
-    assert k.board_pos[:2] == pytest.approx((1.3415, 0.9), abs=1e-4)
+    assert k.board_pos == pytest.approx((1.3415, 1.035, 0.68), abs=1e-4)
     assert k.board_yaw_deg == pytest.approx(90.0)
-    assert k.mixer_pos[:2] == pytest.approx((1.32, 0.9), abs=1e-4)
+    assert k.mixer_pos[:2] == pytest.approx((1.32, 1.035), abs=1e-4)
     assert k.mixer_pos[2] == pytest.approx(0.699 + 0.233)
     assert k.mixer_yaw_deg == pytest.approx(180.0)
 
 
 def test_container_on_the_board(layout):
     k = layout.kitchen_layout()
-    # scenes/u_table_layout/README.md: x 1.06, y 0.90, sides parallel to the board's edges, handle towards the robot
-    assert k.cup_pos == pytest.approx((1.06, 0.9, 0.699), abs=1e-4)
+    # scenes/u_table_layout/README.md: x 1.06, y 1.035, sides parallel to the board's edges, handle towards the robot
+    assert k.cup_pos == pytest.approx((1.06, 1.035, 0.699), abs=1e-4)
     assert k.cup_yaw_deg == pytest.approx(-90.0)
     assert (k.cup_yaw_deg - k.board_yaw_deg) % 90.0 == pytest.approx(0.0)
     axis = math.degrees(math.atan2(k.robot_pos[1] - k.cup_pos[1], k.robot_pos[0] - k.cup_pos[0]))
@@ -61,7 +63,7 @@ def test_container_on_the_board(layout):
     report = layout.placement_report()
     for text in (
         "10.0 cm from the board's edge at the table front",
-        "0.581 m from the robot's joint-1 axis",
+        "0.647 m from the robot's joint-1 axis",
         "closest corner -> board front edge: 4.0 cm",
     ):
         assert text in report, report
@@ -135,9 +137,16 @@ def test_pour_target_above_the_chute(layout):
 def test_statics_usd(layout, tmp_path):
     path = Path(layout.write_kitchen_statics_usda(tmp_path))
     text = path.read_text()
+    # 13 boxes per table (v2: wooden board instead of the back sheet) + the wooden board on the left table
     assert text.count('def Cube "') == 3 * 13 + 1
     assert 'def Cube "WoodenBoard"' in text
     assert 'def Cylinder "PandaAdapter"' in text
+    # layout v2: only the bottom table has a wooden board (top at 695 mm) and no back sheet
+    assert 'def Cube "TableBottom_board"' in text and 'def Cube "TableBottom_back_sheet"' not in text
+    assert 'def Cube "TableLeft_board"' not in text and 'def Cube "TableLeft_back_sheet"' in text
+    board = text.split('def Cube "TableBottom_board"')[1].split("}")[0]
+    assert "xformOp:translate = (0.000000, 0.000000, 0.687500)" in board
+    assert "xformOp:scale = (1.800000, 0.960000, 0.015000)" in board
     # writing again reuses the same content-addressed file
     assert layout.write_kitchen_statics_usda(tmp_path) == str(path)
 
@@ -166,7 +175,7 @@ def test_visual_meshes_are_the_repo_stls_without_collision(layout, visual_meshes
     from pxr import Usd, UsdGeom, UsdPhysics
 
     paths = visual_meshes.visual_mesh_paths(tmp_path)
-    assert set(paths) == {"table", "board", "adapter", "container"}
+    assert set(paths) == {"table_v1", "table_v2", "board", "adapter", "container"}
     # the board STL (575 x 763 x 19 mm) comes out 1:1 in metres, origin at its bottom centre
     board = Usd.Stage.Open(paths["board"])
     extent = UsdGeom.Mesh(board.GetPrimAtPath("/Visual/mesh")).GetExtentAttr().Get()
@@ -192,8 +201,8 @@ def test_visual_meshes_are_the_repo_stls_without_collision(layout, visual_meshes
 def test_real_setup_report(layout):
     report = layout.real_setup_report()
     for text in (
-        "adapter plate edge: 75 from the near end, 100 from the front edge",  # = scenes/u_table_layout/README.md
-        "joint-1 axis: 244 from the near end, 281 from the front edge",
+        "adapter plate edge: 0 from the near end, 50 from the front edge",  # = scenes/u_table_layout/README.md
+        "joint-1 axis: 169 from the near end, 231 from the front edge",
         "turned 45 deg from 'along the table, away from the near end'",
         "front edge 60 from the table's front edge, back edge 17 from the top's back edge",
         "front edge 259 from the table's front edge = 199 from the board's front edge",

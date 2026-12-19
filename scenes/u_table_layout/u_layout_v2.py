@@ -1,8 +1,12 @@
-"""U table layout v2 (2026-12-13): as u_layout.py (v1, left unchanged: the old U-layout preview and the kitchen
-pour training read it), plus one change: the bottom table is aluprofil_table v2 (a 15 mm wooden board on its top, top
-at 695 mm); the two side tables stay v1 (680 mm). Per table: TABLE_VERSION, table_top(), table_stl(). And both side
-tables reach 345 mm along the bottom table's ends from its front edge (SIDE_TABLE_OVERLAP, measured; v1: halfway).
-Used by preview_kitchen.py and isaac/export_usd.py.
+"""U table layout v2 (2026-12-13): as u_layout.py (v1, left unchanged: the old U-layout preview reads it), plus one
+change: the bottom table is aluprofil_table v2 (a 15 mm wooden board on its top, top at 695 mm); the two side tables
+stay v1 (680 mm). Per table: TABLE_VERSION, table_top(), table_stl(). And both side tables reach 345 mm along the
+bottom table's ends from its front edge (SIDE_TABLE_OVERLAP, measured; v1: halfway).
+Used by preview_kitchen.py, isaac/export_usd.py and (since 2026-12-19) the kitchen pour training
+(training/hestia_beans_pour, kitchen_pour/layout.py).
+(2026-12-19: the wooden board, mixer and container on the left table were brought in line with v1 (BOARD_SIZE,
+BOARD_ON, board_top(), MIXER_ON on the board, CONTAINER_ON_BOARD, container_pose() board-aligned); v2 had been made
+from a copy of v1 without its 2026-11-26 / 2026-12-06 changes. Relative to the left table they are as in v1.)
 
 U table layout: three aluprofil tables (type no_brace) in a U, with the mixer and wooden board on the left table.
 
@@ -27,8 +31,8 @@ Seen from above (bottom table at the back, its front = +y; the left table is at 
      (Correction 2026-11-23: this sketch used to show L and R mirrored; the numbers were always right.)
      A = Panda adapter plate on the left table at its end next to the bottom table, robot facing
          45 deg "south-east": towards the inside and the opening of the U (see ADAPTER_* below)
-     Container: on the wooden board on the left table, between the robot and the mixer, handle
-         pointing at the robot (CONTAINER_* below)
+     Wooden board on the left table; the mixer and the container stand on it, the container in front of
+         the mixer, handle pointing at the robot (BOARD_*, MIXER_ON, CONTAINER_* below)
 
 gap         = space between the bottom table's ends and the side tables (default 0 = touching)
 (v2: side_offset is replaced by SIDE_TABLE_OVERLAP below, 345 mm from the bottom table's front edge; v1 text:)
@@ -75,16 +79,23 @@ MIXER_USD = os.path.join(MIXER_DIR, "mum8_chute_v2.usda")
 MIXER_STL = os.path.join(MIXER_DIR, "mum8_chute_v2.stl")  # same shape, mm
 MIXER_BOTTOM_OFFSET = 0.233  # m, the USD root's own translate (bottom of the mixer -> z = 0)
 # where it stands: (table name, x, y on that table's top in the TABLE frame [m]). It stands perpendicular to
-# the table with its front facing the table's front (= the inside of the U). x = 0: middle of the table's
-# length; y = 0.1275: its footprint (-0.296..+0.161 along its front direction) centred on the top's depth.
-MIXER_ON = ("TableLeft", 0.0, 0.1275)
+# the table with its front facing the table's front (= the inside of the U), ON THE WOODEN BOARD (its bottom
+# at board_top()). x = 0: middle of the table's length; y = 0.06 (2026-11-26, was 0.1275 directly on the table).
+MIXER_ON = ("TableLeft", 0.0, 0.06)
 MIXER_FOOTPRINT_RADIUS = 0.33  # m, covers the footprint from its origin (0.296 back, 0.147 sideways)
 
 # Wooden board (components/wooden_board, nominal size 575 x 763 x 19 mm, origin at bottom centre).
 BOARD_STL = os.path.join(BOARD_DIR, "wooden_board_v1_nov26.stl")  # mm
 BOARD_THICKNESS = 0.019  # m
-# Local table coordinates; world yaw 0 makes the board's long side parallel to world Y.
-BOARD_ON = ("TableLeft", 0.0, 0.06)
+BOARD_SIZE = (0.575, 0.763)  # m, along the board frame x / y (= the STL's X / Y)
+# Board centre in the table frame [m]; yaw 0 relative to the left table = world yaw +90 deg, so the board's
+# 763 mm side lies along world X (along the left table's depth): 60 mm front and 17 mm back margin.
+BOARD_ON = ("TableLeft", 0.0, 0.0385)
+
+
+def board_top() -> float:
+    """Height of the board's top surface [m] (the mixer and the container stand on it)."""
+    return table_top(BOARD_ON[0]) + BOARD_THICKNESS
 
 
 # Panda adapter plate (components/panda_adapter): Ø350 x 10 mm, origin = plate centre on its bottom face,
@@ -108,23 +119,25 @@ JOINT1_IN_PLATE = (0.0, 0.0085)  # m, robot's vertical axis in plate coordinates
 
 # Container (components/container, container01 v3 = simplified copy of v2, 50k triangles): 190 x 120 x 70 mm, STL in mm, origin = centre of its bottom
 # face. Body x -0.095..+0.065 m, the HANDLE sticks out at +x (+0.065..+0.095 m, 20 mm wide) in its own frame.
-# It stands on the WOODEN BOARD (left table), in the free strip between the board's edge on the robot side
-# and the mixer (board y -0.382 .. mixer footprint at about -0.147 in the board frame), with the handle
-# pointing at the robot's vertical axis. (2026-11-26: moved from the bottom table, where it stood at the
-# kitchen pour training's spot, 15 cm from that table's +x end / 20 cm from its front edge; the training
-# (training/.../kitchen_pour/layout.py) still uses that spot, so the two now differ.) Fixed spot for now: the
-# container will be spawned at random positions later.
+# It stands on the WOODEN BOARD (left table), in front of the mixer near the table's front edge, its sides parallel
+# to the board's edges and the handle on the side facing the robot (the board-aligned direction closest to the
+# robot's vertical axis; 2026-12-06, was pointing exactly at the axis, -79.5 deg). (2026-11-26: moved from the bottom table, 15 cm from that table's +x end
+# / 20 cm from its front edge.) The kitchen pour training reads this pose. Fixed spot for now: the container will
+# be spawned at random positions later.
 CONTAINER_DIR = os.path.join(REPO, "components", "container")
 CONTAINER_STL = os.path.join(CONTAINER_DIR, "container01_v3.stl")  # mm, 2.5 MB (v2 = 79 MB full detail)
-CONTAINER_ON_BOARD = (0.0, -0.265)  # m, container origin in the board frame (centre of the free strip)
+CONTAINER_ON_BOARD = (0.0, 0.2815)  # m, container origin in the board frame (board +y = world -x)
 
 
 def container_pose(places):
-    """World (x, y, yaw) of the container (origin = bottom centre) on the board; handle (+x) at the robot axis."""
+    """World (x, y, yaw) of the container (origin = bottom centre) on the board: sides parallel to the board's edges,
+    handle (+x) on the side facing the robot (the direction to the robot axis, rounded to the board's 90 deg steps)."""
     bx, by, byaw = board_pose(places)
     x, y = to_world(bx, by, byaw, *CONTAINER_ON_BOARD)
     jx, jy = joint1_world(places)
-    return x, y, math.degrees(math.atan2(jy - y, jx - x))
+    to_robot = math.degrees(math.atan2(jy - y, jx - x))
+    yaw = byaw + 90.0 * round((to_robot - byaw) / 90.0)
+    return x, y, (yaw + 180.0) % 360.0 - 180.0
 
 
 def adapter_pose(places, length: float = TABLE_LENGTH, width: float = TABLE_WIDTH):
@@ -190,8 +203,8 @@ def mixer_pose(places):
 
 
 def board_pose(places):
-    """World (x, y, yaw) of the wooden board, long side along world Y."""
-    return on_table(places, *BOARD_ON, -90.0)
+    """World (x, y, yaw) of the wooden board (origin = bottom centre), long side along world X."""
+    return on_table(places, *BOARD_ON, 0.0)
 
 
 def on_table(places, table: str, px: float, py: float, yaw_rel: float):

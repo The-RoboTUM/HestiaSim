@@ -21,8 +21,8 @@ Left / right = as seen standing in the opening of the U, looking at the bottom t
        ┌──────────────────┐
  ┌────┐│     TableBottom  │┌────┐   back walls outside, fronts facing the inside;
  │ A  │└──────────────────┘│    │   side tables outside the ends of the bottom table,
- │ L C│ M─►    inside      │ R  │   their back ends halfway along the bottom table's depth
- │    │                    │    │
+ │ L C│ M─►    inside      │ R  │   their back ends 345 mm behind the bottom table's front edge
+ │    │                    │    │   (v2; v1: halfway along its depth)
  └────┘                    └────┘   M = mixer, middle of the left table, front (bowl) to the inside
  west (+x)  ▲ you stand here  east (-x)
                                     A = Panda adapter + Panda, left table at its end next to the
@@ -35,32 +35,40 @@ Origin = centre of the bottom table on the floor, metres, Z-up. Compass as in th
 north = towards the bottom table (-y), south = towards the opening (+y), east = -x, west = +x.
 (Correction 2026-11-23: earlier sketches drew the left and right tables mirrored; the positions were
 always right.)
-Overall 3720 x 2280 mm, inside opening 1800 mm.
+Overall 3720 x 2415 mm, inside opening 1800 mm (layout v2: the side tables' ends start 345 mm behind the bottom
+table's front edge; v1, halfway: 3720 x 2280 mm).
 
 ## Positions
 
 | Object (component, version) | x [m] | y [m] | yaw | stands on |
 |---|---|---|---|---|
 | TableBottom (`aluprofil_table` **v2**, no_brace + 15 mm wooden board, top at 695 mm; `u_layout_v2.py`) | 0 | 0 | 0° | floor |
-| TableLeft (`aluprofil_table` v1, no_brace, top at 680 mm) | +1.38 | +0.90 | +90° | floor |
-| TableRight (`aluprofil_table` v1, no_brace, top at 680 mm) | -1.38 | +0.90 | -90° | floor |
-| Wooden board (`wooden_board` v1, MuJoCo preview) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
-| Mixer (`mixer` v2, MuJoCo preview) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
-| Panda adapter (`panda_adapter` v1) | +1.125 | +0.175 | -135° (robot faces +135°, "south-east") | left table top; edge touching its end next to the bottom table, 50 mm (measured, 2nd slot) from its front edge |
-| Franka Panda (`franka_panda` v1) | +1.131 | +0.169 | +135° ("south-east") | adapter (z 0.69), upright home pose |
-| Container (`container` v3, MuJoCo preview) | +1.06 | +0.90 | -80° (handle points at the robot axis) | wooden board (z 0.699), in front of the mixer near the table edge |
+| TableLeft (`aluprofil_table` v1, no_brace, top at 680 mm) | +1.38 | +1.035 | +90° | floor; its end 345 mm along the bottom table's end from its front edge |
+| TableRight (`aluprofil_table` v1, no_brace, top at 680 mm) | -1.38 | +1.035 | -90° | floor; as TableLeft |
+| Wooden board (`wooden_board` v1) | +1.3415 | +1.035 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
+| Mixer (`mixer` v2) | +1.32 | +1.035 | 180° (front toward the table edge) | wooden board (z 0.699) |
+| Panda adapter (`panda_adapter` v1) | +1.125 | +0.310 | -135° (robot faces +135°, "south-east") | left table top; edge touching its end next to the bottom table, 50 mm (measured, 2nd slot) from its front edge |
+| Franka Panda (`franka_panda` v1) | +1.131 | +0.304 | +135° ("south-east") | adapter (z 0.69), upright home pose |
+| Container (`container` v3) | +1.06 | +1.035 | -90° (sides parallel to the board's edges, handle on the side facing the robot) | wooden board (z 0.699), in front of the mixer near the table edge |
 
-All positions live in `u_layout.py` (`placements()`, `BOARD_ON`, `MIXER_ON`, `CONTAINER_ON_BOARD`, `ADAPTER_*`,
-`ROBOT_FACING_DEG`); the preview, the spawn script and the kitchen pour training
-(`training/hestia_beans_pour`) all read it. (Until 2026-12-06 the board, mixer and container numbers lived in the
-preview as `MUJOCO_*` constants; they were moved into `u_layout.py` unchanged.)
+These are the positions of layout **v2** (`u_layout_v2.py`). Layout v1 (`u_layout.py`, side tables halfway along
+the bottom table's ends) has every object on the side tables 135 mm further towards the bottom table (y 0.90 instead
+of 1.035, adapter 0.175, Panda 0.169) and all tables v1. Relative to the left table the board, mixer, container,
+adapter and Panda are the same in both.
+
+All positions live in `u_layout_v2.py` (and `u_layout.py` for v1): `placements()`, `BOARD_ON`, `MIXER_ON`,
+`CONTAINER_ON_BOARD`, `ADAPTER_*`, `ROBOT_FACING_DEG`. The kitchen preview, the Isaac export and the kitchen pour
+training (`training/hestia_beans_pour`) read v2; `preview_U_table_layout.py` and `spawn_U_table_layout.py` read v1.
+(Until 2026-12-06 the board, mixer and container numbers lived in the preview as `MUJOCO_*` constants; they were moved
+into `u_layout.py` unchanged. 2026-12-19: `u_layout_v2.py` had been made from a copy of v1 without them, with the
+board turned, the mixer directly on the table and the container yawed at the robot; brought in line with v1.)
 
 ## Run
 
 | File | Does |
 |---|---|
-| `u_layout.py` | layout **v1**: all positions (pure Python); used by `preview_U_table_layout.py`, `spawn_U_table_layout.py` and the kitchen pour training. Left unchanged |
-| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`; both side tables reach 345 mm along the bottom table's ends from its front edge (`SIDE_TABLE_OVERLAP`, measured; v1: halfway, 480 mm). Used by `preview_kitchen.py` and `isaac/export_usd.py` |
+| `u_layout.py` | layout **v1**: all positions (pure Python); used by `preview_U_table_layout.py` and `spawn_U_table_layout.py`. Left unchanged |
+| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`; both side tables reach 345 mm along the bottom table's ends from its front edge (`SIDE_TABLE_OVERLAP`, measured; v1: halfway, 480 mm). Board, mixer and container as in v1. Used by `preview_kitchen.py`, `isaac/export_usd.py` and the kitchen pour training (since 2026-12-19) |
 | `preview_U_table_layout.py` | MuJoCo preview on a laptop (board, mixer and container visual only, no collision) |
 | `spawn_U_table_layout.py` | Isaac Lab: table USD x3 + mixer USD + adapter USD + Panda |
 | `scene.yaml` | what stands in this kitchen: `modules:` (each points to `module/<name>/`, has state) and `components:` (plain layout, geometry only), each with table, position on it, yaw (first draft) |
@@ -122,18 +130,17 @@ tables). The MuJoCo preview keeps (w, x, y, z).
 ## Used by training
 
 - **Kitchen pour** (`HestiaBeansPour-Franka-Kitchen-Pour`, `training/hestia_beans_pour/.../tasks/kitchen_pour`)
-  reads the tables, the robot pose (on the adapter, home pose) and the mixer from `u_layout.py`. It sets the
-  bean container (`components/container`, rebuilt from boxes measured on container01 v2) position itself
-  (`layout.py`, `CUP_CENTRE_*`): the centre of its 190 x 120 mm footprint (handle included) 15 cm from the bottom
-  table's end at the left table and 20 cm from its front edge, handle pointing to that end (see the training
-  README for all edge distances). `CONTAINER_*` here uses the same values, keep them equal.
+  reads layout **v2** (`u_layout_v2.py`, since 2026-12-19; before: v1): the tables with their versions (the bottom
+  table v2's wooden board collides as one more box, its back sheet is left out; visual meshes per version), the robot
+  pose (on the adapter, home pose), the wooden board, the mixer and the container (`container_pose()`; the
+  container collides as boxes measured on container01 v2). See the training README for all edge distances.
 - **Pour** (`HestiaBeansPour-Franka-Pour`) does not use this scene: it places the robot at the origin with its own
   table and cups; running one of its policies here needs those relative positions to match.
 
 ## Not done yet
 
 - Container position is fixed for now; it will be spawned at random positions later. The kitchen pour
-  training reads it from `u_layout.container_pose()` (since 2026-12-06).
+  training reads it from `container_pose()` (since 2026-12-06; of `u_layout_v2.py` since 2026-12-19).
 - Container is in the MuJoCo preview only; Isaac needs a container USD first.
 - Container sides are parallel to the board's edges, handle on the side facing the robot (yaw computed in
   `container_pose()`; until 2026-12-06 the handle pointed exactly at the robot axis, -80°).

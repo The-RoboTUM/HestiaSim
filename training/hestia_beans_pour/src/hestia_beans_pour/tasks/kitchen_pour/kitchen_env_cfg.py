@@ -328,7 +328,7 @@ def _default_beans_cfg() -> RigidObjectCollectionCfg:
 class KitchenPourSceneCfg(InteractiveSceneCfg):
     """The Hestia kitchen: U tables, the Franka on its adapter, the mixer, the bean container."""
 
-    # Static box colliders of the three tables + the Panda adapter, generated from scenes/u_table_layout/u_layout.py
+    # Static box colliders of the three tables + the Panda adapter, generated from scenes/u_table_layout/u_layout_v2.py
     # (layout.write_kitchen_statics_usda). The real table meshes are not needed without cameras and would be much
     # more expensive to collide with in 1000+ environments.
     kitchen = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Kitchen", spawn=UsdFileCfg(usd_path=KITCHEN_STATICS_USD))
