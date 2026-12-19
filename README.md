@@ -16,7 +16,7 @@ HestiaSim/
 │   ├── container/         container01 with handle (STL; script to simplify heavy meshes)
 │   ├── container02/       container02 with handle, from Track 3 (STEP + STL); the U kitchen's bean container
 │   ├── franka_panda/      Panda settings + MuJoCo Menagerie's Panda for the MuJoCo previews
-│   ├── gripper/           gripper01: Track 3's finger extension for the Franka hand (STEP + STL)
+│   ├── gripper/           gripper01, gripper02: Track 3's finger extensions for the Franka hand (STEP + STL)
 │   ├── mixer/             mum8 kitchen mixer with chute (STL, IGES, USDA)
 │   └── panda_adapter/     round plate between table top and Panda (generator)
 ├── module/            modules as the Hestia ontology describes them (description, state, plan YAML) + ontology PDF

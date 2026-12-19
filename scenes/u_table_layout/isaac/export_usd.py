@@ -480,7 +480,7 @@ def write_view(places, placed, components, robot):
     ext = getattr(franka_cfg, "FINGER_EXTENSION", None) if robot else None
     ext_mesh = None
     if ext and os.path.isfile(os.path.join(REPO, ext["file"])):
-        ext_mesh = mesh_file("gripper01_v2", mr.read_stl(os.path.join(REPO, ext["file"])) * 0.001, (0.15, 0.45, 0.85))
+        ext_mesh = mesh_file(os.path.splitext(os.path.basename(ext["file"]))[0], mr.read_stl(os.path.join(REPO, ext["file"])) * 0.001, (0.15, 0.45, 0.85))
     if robot:
         x, y, z, yaw = u_layout.robot_pose(places, u_layout.table_top(u_layout.ADAPTER_TABLE))
         xform(stage, "/World/Panda", (x, y, z), yaw)
