@@ -1,8 +1,16 @@
 # Franka Panda (pouring training robot)
 
 The Franka Panda as the Hestia pouring training uses it, in one place, so the training and the scenes use
-the same robot. No robot files are stored here: the model comes with Isaac Lab; this folder only holds the
-settings on top of it.
+the same robot. Isaac Lab brings its own Panda model (USD); this folder holds the settings on top of it, plus a
+copy of MuJoCo Menagerie's Panda for the MuJoCo previews (`mujoco/`, see below).
+
+> **Two robot models, one per simulator; don't convert one into the other.**
+> - **MuJoCo** (previews): MuJoCo Menagerie's Panda in `mujoco/`.
+> - **Isaac Sim / Isaac Lab**: NVIDIA's Panda USD (`Robots/FrankaEmika/franka_panda.usda`, comes with Isaac Lab).
+>
+> Both are the same robot (Franka Emika Panda, same links, joints and limits) with the same settings from
+> `franka_cfg.py`. When the scene goes to Isaac, reference NVIDIA's USD there; do not export or convert the MuJoCo
+> robot to USD.
 
 - Made by: values from the pouring training (`training/hestia_beans_pour`, `pour_env_cfg.py` as of
   2026-11-22), collected here by Jeffrey
@@ -12,6 +20,17 @@ settings on top of it.
 - Changes made here: none; **not final yet**. When the training changes the robot, update `franka_cfg.py`
   and bump `VERSION`. Best: the training imports `isaac_cfg()` from here, so there is only one copy.
   Trained policies should note which version they were trained with.
+
+## Real robot (lab)
+
+The arm in the lab that this component stands for (type plate, noted 2026-12-13):
+
+| | |
+|---|---|
+| Robot | Franka Emika Panda (made in Germany), 7 joints + 2-finger gripper |
+| Payload | 3 kg |
+| Reach | 855 mm |
+| Mass | 18 kg |
 
 ## Settings v1
 
@@ -40,6 +59,15 @@ mj = franka_cfg.mujoco_settings()                  # same values for MuJoCo Mena
 MuJoCo has no copy of Isaac Lab's USD, so the MuJoCo preview applies these settings to MuJoCo Menagerie's
 `franka_emika_panda/panda.xml` (built from the same Franka description: same links and joints). Same robot
 and servo values; the physics engines differ, so test trained policies in Isaac Lab.
+
+## MuJoCo model (`mujoco/`)
+
+`mujoco/` is an unchanged copy of the `franka_emika_panda` folder of
+[MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), commit `526cc49` (2026-12-03), copied
+2026-12-13. License: Apache 2.0, see `mujoco/LICENSE`; Menagerie's own notes in `mujoco/README.md`. The scenes
+use `mujoco/panda.xml` (arm + hand, keyframe `home`); loads in MuJoCo 3.17 and 4.1. Don't edit the files: put
+our settings in `franka_cfg.py`. To update, copy the folder again from a newer Menagerie commit and change the
+commit here.
 
 Mounted on `components/panda_adapter` in `scenes/u_table_layout`. The kitchen pour training
 (`HestiaBeansPour-Franka-Kitchen-Pour`) uses the pour task's robot config directly (`pour_env_cfg._robot_cfg()`).

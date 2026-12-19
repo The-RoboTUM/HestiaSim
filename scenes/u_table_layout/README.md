@@ -1,8 +1,16 @@
 # U table layout
 
-Three aluprofil tables (type `no_brace`, no diagonal braces) in a U, with a wooden board, mixer, Panda
-adapter plate, Franka Panda and the container on the left table (container on the board). This scene only
-references the components; it never copies their geometry.
+Three aluprofil tables (type `no_brace`, no diagonal braces) in a U: the lab kitchen. This scene only references
+components and modules; it never copies their geometry. It has two parts:
+
+- **Infrastructure:** where the tables (and the Panda adapter) stand, in `u_layout.py`. Shared by the MuJoCo
+  previews, the Isaac Lab spawn script and the training.
+- **Content:** what stands on the tables, in `scene.yaml`: **modules** (each points to `module/<name>/`; places with
+  meaning and state, e.g. the mixer station) and plain **components** (layout only, no state, in no module).
+
+Two MuJoCo previews look at it: `preview_kitchen.py` (tables + everything of `scene.yaml`, with the modules'
+semantic markers, and the Panda on its adapter) and the older `preview_U_table_layout.py` (board, mixer, container, adapter and Panda
+by its own constants, plus the table drop test). Which viewer for what: the repo `README.md`.
 
 ## Layout
 
@@ -33,14 +41,14 @@ Overall 3720 x 2280 mm, inside opening 1800 mm.
 
 | Object (component, version) | x [m] | y [m] | yaw | stands on |
 |---|---|---|---|---|
-| TableBottom (`aluprofil_table` v1, no_brace) | 0 | 0 | 0° | floor |
-| TableLeft (same) | +1.38 | +0.90 | +90° | floor |
-| TableRight (same) | -1.38 | +0.90 | -90° | floor |
-| Wooden board (`wooden_board` v1) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
-| Mixer (`mixer` v2, Mana) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
-| Panda adapter (`panda_adapter` v1) | +1.175 | +0.250 | -135° (robot faces +135°, "south-east") | left table top; edge 75 mm from its end next to the bottom table, 100 mm from its front edge |
-| Franka Panda (`franka_panda` v1) | +1.181 | +0.244 | +135° ("south-east") | adapter (z 0.69), upright home pose |
-| Container (`container` v3, simplified) | +1.06 | +0.90 | -90° (sides parallel to the board edges, handle on the robot side) | wooden board (z 0.699), in front of the mixer near the table edge |
+| TableBottom (`aluprofil_table` **v2**, no_brace + 15 mm wooden board, top at 695 mm; `u_layout_v2.py`) | 0 | 0 | 0° | floor |
+| TableLeft (`aluprofil_table` v1, no_brace, top at 680 mm) | +1.38 | +0.90 | +90° | floor |
+| TableRight (`aluprofil_table` v1, no_brace, top at 680 mm) | -1.38 | +0.90 | -90° | floor |
+| Wooden board (`wooden_board` v1, MuJoCo preview) | +1.3415 | +0.90 | 90° (long side along world X) | left table top (z 0.68); 60 mm front and 17 mm back margin |
+| Mixer (`mixer` v2, MuJoCo preview) | +1.32 | +0.90 | 180° (front toward the table edge) | wooden board (z 0.699) |
+| Panda adapter (`panda_adapter` v1) | +1.125 | +0.175 | -135° (robot faces +135°, "south-east") | left table top; edge touching its end next to the bottom table, 50 mm (measured, 2nd slot) from its front edge |
+| Franka Panda (`franka_panda` v1) | +1.131 | +0.169 | +135° ("south-east") | adapter (z 0.69), upright home pose |
+| Container (`container` v3, MuJoCo preview) | +1.06 | +0.90 | -80° (handle points at the robot axis) | wooden board (z 0.699), in front of the mixer near the table edge |
 
 All positions live in `u_layout.py` (`placements()`, `BOARD_ON`, `MIXER_ON`, `CONTAINER_ON_BOARD`, `ADAPTER_*`,
 `ROBOT_FACING_DEG`); the preview, the spawn script and the kitchen pour training
@@ -51,9 +59,12 @@ preview as `MUJOCO_*` constants; they were moved into `u_layout.py` unchanged.)
 
 | File | Does |
 |---|---|
-| `u_layout.py` | all positions (pure Python, used by both scripts) |
+| `u_layout.py` | layout **v1**: all positions (pure Python); used by `preview_U_table_layout.py`, `spawn_U_table_layout.py` and the kitchen pour training. Left unchanged |
+| `u_layout_v2.py` | layout **v2** (2026-12-13): v1 + the bottom table as `aluprofil_table` v2 (15 mm wooden board, top 695 mm), side tables v1 (680 mm); per table `TABLE_VERSION`, `table_top()`, `table_stl()`; both side tables reach 345 mm along the bottom table's ends from its front edge (`SIDE_TABLE_OVERLAP`, measured; v1: halfway, 480 mm). Used by `preview_kitchen.py` and `isaac/export_usd.py` |
 | `preview_U_table_layout.py` | MuJoCo preview on a laptop (board, mixer and container visual only, no collision) |
 | `spawn_U_table_layout.py` | Isaac Lab: table USD x3 + mixer USD + adapter USD + Panda |
+| `scene.yaml` | what stands in this kitchen: `modules:` (each points to `module/<name>/`, has state) and `components:` (plain layout, geometry only), each with table, position on it, yaw (first draft) |
+| `preview_kitchen.py` | MuJoCo kitchen preview: the aluprofil tables (component STL) + everything of `scene.yaml` with its markers (boundary, members, ports, items, states) + the Panda on its adapter (first draft) |
 
 ```bash
 # laptop (from this folder)
@@ -67,22 +78,42 @@ $UV python preview_U_table_layout.py --drop-test --steps 300  # check: 9 test cu
 uv run python <HestiaSim>/scenes/u_table_layout/spawn_U_table_layout.py --visualizer kit
 ```
 
-The Isaac Lab spawn script does not spawn the board or the container yet: it puts the mixer at its
-`u_layout.py` position directly on the table top (19 mm lower than on the board). The kitchen pour training
-spawns the board, the mixer on it and the container. There, the components' STL files are shown 1:1 as visual
-meshes and the collisions are simplified boxes (training README, "Looks vs. physics").
+### Kitchen preview
+
+Overview of the whole kitchen (the detail view of one module is `module/scripts/preview_module.py`). Needs only
+`mujoco` + `pyyaml`, and the `module/` folder in your checkout (sparse checkout: `git sparse-checkout add module`).
+
+```bash
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py --focus mixer_station   # start in focus mode
+uv run --no-project --with mujoco --with pyyaml python preview_kitchen.py --scene my_test.yaml    # another scene file
+```
+
+- **Tab** = panel: View switches, "Components" (plain layout), one section per module (ports, items, states, plan).
+- **Go to <module>** = focus mode: camera to that module, its full panel as in the module preview ("Back to
+  kitchen" on top), only its markers and its state monitor.
+- **Shift+Tab** = state monitor of all modules (state per module, events).
+- Plain components are grey with a `[component]` label. A missing module folder or an unknown component is listed
+  under "Notes" (and in the terminal); the viewer still opens.
+- **Robot:** the Panda on its adapter plate at `u_layout.robot_pose()` (MuJoCo Menagerie's Panda from
+  `components/franka_panda/mujoco`, `franka_cfg` settings, upright scene pose). `--no-robot` leaves both out.
+- To add something: a module under `modules:` in `scene.yaml` (its folder must exist in `module/`), or a plain
+  component under `components:` (its name must be in `module/scripts/module_rules.py` `COMPONENTS`).
+
+The rotated-board arrangement is preview-only; the Isaac Lab spawn script still places the mixer directly
+on the table and does not spawn the board or container.
 
 ## Robot
 
 The Panda's settings come from `components/franka_panda` (v1 = the pouring training's robot). In this
 scene it starts in the upright **home** pose (0, 0, 0, -1.571, 0, 1.571, -0.785 rad; `ROBOT_SCENE_POSE`),
 not the training's start pose.
-- **Isaac Lab:** `franka_cfg.isaac_cfg()`.
-- **MuJoCo preview:** the same settings on MuJoCo Menagerie's `franka_emika_panda/panda.xml` (not in this
-  repo). Default path `~/Projects/RoboTUM/franka-sandbox/third_party/mujoco_menagerie/...`; set
-  `HESTIA_PANDA_MJCF` or pass `--panda-xml`. Get it with
-  `git clone --depth 1 --filter=blob:none --sparse https://github.com/google-deepmind/mujoco_menagerie.git`
-  then `git sparse-checkout set franka_emika_panda`.
+Two robot models, one per simulator: **MuJoCo uses Menagerie's Panda, Isaac uses NVIDIA's Panda USD**. Same
+robot and settings; don't export or convert the MuJoCo robot to Isaac (see `components/franka_panda/README.md`).
+- **Isaac Lab:** `franka_cfg.isaac_cfg()` (NVIDIA's USD).
+- **MuJoCo preview:** the same settings on MuJoCo Menagerie's `franka_emika_panda/panda.xml`, copied into
+  `components/franka_panda/mujoco/` (`u_layout.PANDA_MJCF`). To use another copy, set `HESTIA_PANDA_MJCF` or pass
+  `--panda-xml`.
 
 **Quaternions:** Isaac Lab 3.x uses (x, y, z, w), so `spawn_U_table_layout.py` uses `u_layout.quat_xyzw()`
 (fixed 2026-11-23 by Jakub: it used `quat_wxyz()` before, which Isaac Lab read as a 180° roll, i.e. upside-down

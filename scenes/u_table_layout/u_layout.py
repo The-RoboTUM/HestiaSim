@@ -74,8 +74,8 @@ def board_top() -> float:
 
 # Panda adapter plate (components/panda_adapter): Ø350 x 10 mm, origin = plate centre on its bottom face,
 # +y = robot back (connector end). It lies on the LEFT table at its end next to the bottom table (the
-# corner of the U), its outer edge 75 mm from that end and 100 mm from the table's front edge (the edge
-# facing the inside of the U). The robot faces 45 deg diagonally "south-east": halfway between the inside
+# corner of the U), its outer edge touching that end and 50 mm (measured, at the 2nd slot) from the table's front edge (the edge facing the
+# inside of the U; 2026-12-13 from photos of the lab setup, was 100 mm). The robot faces 45 deg diagonally "south-east": halfway between the inside
 # of the U (-x) and the opening of the U (+y), i.e. world yaw +135 deg.
 # Compass as in the viewer's start view (standing in the opening, looking at the bottom table):
 # north = towards the bottom table (-y), south = towards the opening (+y), east = -x, west = +x.
@@ -85,8 +85,8 @@ ADAPTER_TABLE = "TableLeft"
 ADAPTER_END = -1  # which end of that table, in its own frame: -1 = local -x (for TableLeft: next to the bottom table)
 ADAPTER_RADIUS = 0.175  # m
 ADAPTER_THICKNESS = 0.010  # m
-ADAPTER_EDGE_TO_END = 0.075  # m, plate edge -> the table's end (earlier tries: 200, 150 mm)
-ADAPTER_EDGE_TO_FRONT = 0.100  # m, plate edge -> bottom table's front edge
+ADAPTER_EDGE_TO_END = 0.0  # m, plate edge -> the table's end (flush since 2026-12-13; earlier: 200, 150, 75 mm)
+ADAPTER_EDGE_TO_FRONT = 0.050  # m, plate edge -> the table's front edge (measured in the lab 2026-12-13, at the 2nd slot of the top; was 100 mm)
 ROBOT_FACING_DEG = 135.0  # world yaw of the robot's front ("south-east", see the compass above)
 JOINT1_IN_PLATE = (0.0, 0.0085)  # m, robot's vertical axis in plate coordinates (8.5 mm off-centre, measured)
 
@@ -126,7 +126,8 @@ def adapter_pose(places, length: float = TABLE_LENGTH, width: float = TABLE_WIDT
 # Franka Panda on the adapter: components/franka_panda (franka_cfg.py) = the robot the pouring training
 # uses (settings v1, not final). Isaac Lab: franka_cfg.isaac_cfg(). MuJoCo preview: the same settings
 # (franka_cfg.mujoco_settings()) applied to MuJoCo Menagerie franka_emika_panda/panda.xml (same Franka
-# description, links and joints; not part of this repo: set HESTIA_PANDA_MJCF or pass --panda-xml).
+# description, links and joints; copy in components/franka_panda/mujoco since 2026-12-13; HESTIA_PANDA_MJCF or
+# --panda-xml still override it).
 # (2026-11-22: replaces the earlier choice of Isaac Lab's default / high_pd Panda, which did not match the training.)
 # Base (link0) origin = the robot's vertical axis (joint 1) on the base's bottom face, +x = robot front.
 FRANKA_DIR = os.path.join(REPO, "components", "franka_panda")
@@ -137,7 +138,7 @@ ROBOT_SCENE_POSE = (0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853)  # joints 1-
 ROBOT_SCENE_GRIPPER = 0.04  # m per finger (open)
 PANDA_MJCF = os.environ.get(
     "HESTIA_PANDA_MJCF",
-    os.path.expanduser("~/Projects/RoboTUM/franka-sandbox/third_party/mujoco_menagerie/franka_emika_panda/panda.xml"),
+    os.path.join(FRANKA_DIR, "mujoco", "panda.xml"),
 )
 
 
