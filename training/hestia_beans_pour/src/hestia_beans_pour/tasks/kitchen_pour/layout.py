@@ -5,14 +5,18 @@
 
 """Hestia kitchen geometry for the kitchen beans-pour task (pure Python, no Isaac imports).
 
-Every table, robot and mixer position comes from ``scenes/u_table_layout/u_layout.py`` (the single source of truth of
-the U table layout), so the training always matches the scene. This module only adds what the task needs on top:
+Every table, board, robot, mixer and container position comes from ``scenes/u_table_layout/u_layout_v2.py`` (layout
+v2, the single source of truth of the U table layout: bottom table ``aluprofil_table`` v2 with its 15 mm wooden board,
+top at 695 mm; side tables v1, 680 mm; side tables 345 mm along the bottom table's ends), so the training always
+matches the scene. (Until 2026-12-19 it read layout v1, ``u_layout.py``.) This module only adds what the task
+needs on top:
 
-* the bean container (``components/container``, container01 v2) as box colliders, and where it stands on the middle
-  (bottom) table,
+* the bean container (``components/container``, container01 v2) as box colliders (it stands on the wooden board on
+  the left table, in front of the mixer, sides parallel to the board's edges, handle towards the robot),
 * simplified collision boxes of the mixer (the mixer USD's convex-decomposition colliders would close the chute hole),
 * the regions that count beans as delivered into the mixer or spilled,
-* generated USD files: box colliders for the three tables and the Panda adapter plate, and the container.
+* generated USD files: box colliders for the three tables, the wooden board and the Panda adapter plate, and the
+  container.
 
 Frames
 ------
@@ -41,14 +45,18 @@ from pathlib import Path
 ##
 
 
+U_LAYOUT_FILE = Path("scenes") / "u_table_layout" / "u_layout_v2.py"
+"""The U table layout the task reads (layout v2), relative to the repository root."""
+
+
 def hestia_sim_root() -> Path:
     """Root of the HestiaSim repository (override with the ``HESTIA_SIM_ROOT`` environment variable)."""
     configured = os.environ.get("HESTIA_SIM_ROOT")
     # .../HestiaSim/training/hestia_beans_pour/src/hestia_beans_pour/tasks/kitchen_pour/layout.py
     root = Path(configured).expanduser().resolve() if configured else Path(__file__).resolve().parents[6]
-    if not (root / "scenes" / "u_table_layout" / "u_layout.py").is_file():
+    if not (root / U_LAYOUT_FILE).is_file():
         raise FileNotFoundError(
-            f"HestiaSim repository not found at {root} (expected scenes/u_table_layout/u_layout.py). The kitchen task "
+            f"HestiaSim repository not found at {root} (expected {U_LAYOUT_FILE.as_posix()}). The kitchen task "
             "reads the U table layout from the repository; install the project editable (uv sync does) or set "
             "HESTIA_SIM_ROOT=<path to HestiaSim>."
         )
@@ -57,9 +65,9 @@ def hestia_sim_root() -> Path:
 
 @lru_cache(maxsize=1)
 def u_layout():
-    """The scene's ``u_layout`` module, loaded from its file (no ``sys.path`` changes)."""
-    path = hestia_sim_root() / "scenes" / "u_table_layout" / "u_layout.py"
-    spec = importlib.util.spec_from_file_location("hestia_u_layout", path)
+    """The scene's layout module (:data:`U_LAYOUT_FILE`, v2), loaded from its file (no ``sys.path`` changes)."""
+    path = hestia_sim_root() / U_LAYOUT_FILE
+    spec = importlib.util.spec_from_file_location("hestia_u_layout_v2", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -104,6 +112,13 @@ HANDLE_GRASP_TCP_QUAT = (0.0, 1.0, 0.0, 0.0)
 """TCP orientation for the handle grasp, ``(x, y, z, w)`` in the container frame: 180 deg about y = gripper pointing
 straight down, fingers closing along the container's y axis across the 20 mm handle. The grasp turned by 180 deg about
 the TCP axis (fingers swapped) is equivalent."""
+HANDLE_TORSIONAL_PATCH_RADIUS = 0.01
+"""Contact-patch radius for torsional friction on the handle's colliders [m] (PhysX ``torsionalPatchRadius``).
+
+The hand holds the container at the handle with the fingers closing across it; the box's weight hangs ~10 cm to the
+side and twists it about the finger axis. Only friction *torque* at the finger pads resists that. PhysX applies none
+for point contacts by default, so without this the handle is a frictionless hinge and the container swings down out
+of the hand as soon as it is lifted (seen with the scripted expert). 1 cm ~ a real rubber finger pad's contact."""
 HANDLE_WIDTH = 2.0 * HANDLE_HALF_Y
 """Gripper width when holding the handle [m]."""
 
@@ -130,21 +145,6 @@ def container_collider_boxes() -> tuple[tuple[str, tuple[float, float, float], t
     }
     return tuple((name, centre, half) for name, (centre, half, _) in boxes.items())
 
-
-##
-# Container placement on the middle table
-##
-
-SOURCE_TABLE = "TableBottom"
-"""The middle table of the U (between the two side tables)."""
-CUP_CENTRE_FROM_END = 0.15
-"""Container frame origin (centre of its 190 x 120 mm footprint, handle included) -> the bottom table's +x end (the end
-that touches the LEFT table, the robot / mixer side) [m]."""
-CUP_CENTRE_FROM_FRONT = 0.20
-"""Container frame origin -> the bottom table's front edge (the edge facing the inside of the U) [m]."""
-CUP_YAW_DEG = 0.0
-"""Container yaw relative to the bottom table: 0 = its sides parallel to the table edges, handle (+x) pointing to the
-table's +x end, i.e. towards the left table and the robot."""
 
 ##
 # Mixer geometry in the mixer frame (z = 0 at the top of the lid plate, +x = front)
@@ -249,6 +249,12 @@ class KitchenLayout:
     """All poses the task needs, in the env (= U-layout world) frame."""
 
     table_top: float
+    """Top of the robot's table (the left table, v1: 680 mm) [m]; the bottom table (v2) is 15 mm higher."""
+    support_top: float
+    """Top of the wooden board [m]: the mixer and the container stand on it."""
+    board_pos: tuple[float, float, float]
+    """Board origin (centre of its bottom face) [m]."""
+    board_yaw_deg: float
     robot_pos: tuple[float, float, float]
     robot_yaw_deg: float
     robot_home: tuple[float, ...]
@@ -258,10 +264,8 @@ class KitchenLayout:
     mixer_yaw_deg: float
     mixer_usd: str
     cup_pos: tuple[float, float, float]
-    """Container base centre on the bottom table."""
+    """Container base centre on the board."""
     cup_yaw_deg: float
-    source_table_edges: dict
-    """Bottom table: x of its +x end, y of its front edge (for the real-world placement)."""
 
     @property
     def robot_rot(self) -> tuple[float, float, float, float]:
@@ -289,43 +293,54 @@ class KitchenLayout:
 
 @lru_cache(maxsize=1)
 def kitchen_layout() -> KitchenLayout:
-    """Resolve the task poses from ``u_layout`` (scene defaults: no gap, side offset 0.5)."""
+    """Resolve the task poses from the scene's layout v2 (scene defaults: no gap, side tables 345 mm along the bottom
+    table's ends)."""
     lay = u_layout()
     places = lay.placements(lay.TABLE_LENGTH, lay.TABLE_WIDTH)
-    rx, ry, rz, ryaw = lay.robot_pose(places, lay.TABLE_TOP)
+    robot_table_top = lay.table_top(lay.ADAPTER_TABLE)
+    rx, ry, rz, ryaw = lay.robot_pose(places, robot_table_top)
     mx, my, myaw = lay.mixer_pose(places)
-    # container: on the bottom table, measured from its +x end and its front edge (table frame: front = +y)
-    px = lay.TABLE_LENGTH / 2.0 - CUP_CENTRE_FROM_END
-    py = lay.TABLE_WIDTH / 2.0 - CUP_CENTRE_FROM_FRONT
-    cx, cy, cyaw = lay.on_table(places, SOURCE_TABLE, px, py, CUP_YAW_DEG)
-    end_x, front_y = lay.on_table(places, SOURCE_TABLE, lay.TABLE_LENGTH / 2.0, lay.TABLE_WIDTH / 2.0, 0.0)[:2]
+    bx, by, byaw = lay.board_pose(places)
+    cx, cy, cyaw = lay.container_pose(places)
+    top = lay.board_top()
     return KitchenLayout(
-        table_top=lay.TABLE_TOP,
+        table_top=robot_table_top,
+        support_top=top,
+        board_pos=(bx, by, lay.table_top(lay.BOARD_ON[0])),
+        board_yaw_deg=byaw,
         robot_pos=(rx, ry, rz),
         robot_yaw_deg=ryaw,
         robot_home=tuple(lay.ROBOT_SCENE_POSE),
         gripper_open=lay.ROBOT_SCENE_GRIPPER,
-        mixer_pos=(mx, my, lay.TABLE_TOP + lay.MIXER_BOTTOM_OFFSET),
+        mixer_pos=(mx, my, top + lay.MIXER_BOTTOM_OFFSET),
         mixer_yaw_deg=myaw,
         mixer_usd=os.path.abspath(lay.MIXER_USD),
-        cup_pos=(cx, cy, lay.TABLE_TOP),
+        cup_pos=(cx, cy, top),
         cup_yaw_deg=cyaw,
-        source_table_edges={"end_x": end_x, "front_y": front_y},
     )
 
 
 ##
-# Static colliders of the U layout (tables + Panda adapter), written as a small USD file
+# Static colliders of the U layout (tables + wooden board + Panda adapter), written as a small USD file
 ##
 
 _ALU = (0.75, 0.77, 0.80)
 _SHEET = (0.12, 0.13, 0.14)
 _ADAPTER = (0.35, 0.35, 0.38)
+_BOARD = (0.93, 0.93, 0.90)
+_TABLE_BOARD = (0.80, 0.66, 0.46)  # wooden board of a table v2 (as in scenes/u_table_layout/preview_kitchen.py)
+
+TABLE_BACK_SHEET = {"v1": True, "v2": False}
+"""Per table version (components/aluprofil_table/README.md): v1 has the 420 mm back sheet, v2 has none."""
 
 
-def _table_boxes(length: float, width: float, top: float):
+def _table_boxes(length: float, width: float, top: float, board: float = 0.0, back_sheet: bool = True):
     """Boxes of one aluprofil table in its own frame (front = +y), following make_table.py's defaults: 80 mm
-    profiles, 85 mm feet, 840 mm top flush with the front, 3 tall back uprights with crossbar and back sheet."""
+    profiles, 85 mm feet, 840 mm top flush with the front, 3 tall back uprights with crossbar and back sheet.
+
+    ``top`` = the aluminium top's surface. ``board`` > 0 (table v2): a wooden board of that thickness on it, over the
+    whole 1800 x 960 footprint (its 80 x 80 mm notches around the back uprights are left out: the uprights fill them).
+    ``back_sheet`` False (table v2): no back sheet."""
     s, h = 0.08, 0.04
     plate, plate_w = 0.015, 0.84
     frame_top = top - plate
@@ -335,9 +350,14 @@ def _table_boxes(length: float, width: float, top: float):
         ("rail_front", (0.0, width / 2 - h, frame_top - h), (length, s, s), _ALU),
         ("rail_back", (0.0, -width / 2 + h, frame_top - h), (length, s, s), _ALU),
         ("crossbar", (0.0, -width / 2 + h, back_top + h), (length, s, s), _ALU),
-        # back sheet on the inner face of the uprights, 420 mm high, top 50 mm above the crossbar
-        ("back_sheet", (0.0, -width / 2 + s + 0.005, back_top + s + 0.05 - 0.21), (length, 0.01, 0.42), _SHEET),
     ]
+    if back_sheet:
+        # back sheet on the inner face of the uprights, 420 mm high, top 50 mm above the crossbar
+        boxes.append(
+            ("back_sheet", (0.0, -width / 2 + s + 0.005, back_top + s + 0.05 - 0.21), (length, 0.01, 0.42), _SHEET)
+        )
+    if board > 0.0:
+        boxes.append(("board", (0.0, 0.0, top + board / 2), (length, width, board), _TABLE_BOARD))
     for k, x in enumerate((-length / 2 + h, 0.0, length / 2 - h)):
         boxes.append((f"leg_front_{k}", (x, width / 2 - h, (frame_top - s) / 2), (s, s, frame_top - s), _ALU))
         boxes.append((f"upright_{k}", (x, -width / 2 + h, back_top / 2), (s, s, back_top), _ALU))
@@ -346,8 +366,29 @@ def _table_boxes(length: float, width: float, top: float):
     return boxes
 
 
-def kitchen_statics_usda() -> str:
-    """USD text of the static U layout: box colliders of the three tables and the Panda adapter plate."""
+def _visual_reference(name: str, usd_path: str, translate, yaw: float) -> list[str]:
+    """An instanceable, collision-free prim that references a visual mesh USD (see :mod:`visual_meshes`)."""
+    return [
+        f'    def Xform "{name}" (',
+        "        instanceable = true",
+        f"        prepend references = @{usd_path}@",
+        "    )",
+        "    {",
+        f"        double3 xformOp:translate = ({translate[0]:.6f}, {translate[1]:.6f}, {translate[2]:.6f})",
+        f"        float xformOp:rotateZ = {yaw:.6f}",
+        '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateZ"]',
+        "    }",
+    ]
+
+
+def kitchen_statics_usda(visuals: dict[str, str] | None = None) -> str:
+    """USD text of the static U layout: box colliders of the three tables, the wooden board and the Panda adapter.
+
+    Each table gets the boxes of its version (``TABLE_VERSION`` of the layout: the bottom table is v2, with its wooden
+    board and without the back sheet). ``visuals`` (``{"table_v1", "table_v2", "board", "adapter": USD path}``, from
+    :func:`visual_meshes.visual_mesh_paths`): add the components' real meshes for looks and hide the collider boxes
+    (they keep colliding). ``None``: visible boxes."""
+    hidden = '        token visibility = "invisible"' if visuals else None
     lay = u_layout()
     places = lay.placements(lay.TABLE_LENGTH, lay.TABLE_WIDTH)
     lines = [
@@ -372,6 +413,7 @@ def kitchen_statics_usda() -> str:
                 "        double size = 1",
                 "        bool physics:collisionEnabled = 1",
                 f"        color3f[] primvars:displayColor = [({color[0]}, {color[1]}, {color[2]})]",
+                *([hidden] if hidden else []),
                 f"        double3 xformOp:translate = ({centre[0]:.6f}, {centre[1]:.6f}, {centre[2]:.6f})",
                 f"        float xformOp:rotateZ = {yaw:.6f}",
                 f"        float3 xformOp:scale = ({size[0]:.6f}, {size[1]:.6f}, {size[2]:.6f})",
@@ -381,12 +423,27 @@ def kitchen_statics_usda() -> str:
         )
 
     for table, tx, ty, tyaw in places:
-        for part, (px, py, pz), size, color in _table_boxes(lay.TABLE_LENGTH, lay.TABLE_WIDTH, lay.TABLE_TOP):
+        version = lay.TABLE_VERSION[table]
+        parts = _table_boxes(
+            lay.TABLE_LENGTH, lay.TABLE_WIDTH, lay.TABLE_TOP, lay.TABLE_BOARD[version], TABLE_BACK_SHEET[version]
+        )
+        for part, (px, py, pz), size, color in parts:
             wx, wy = lay.to_world(tx, ty, tyaw, px, py)
             cube(f"{table}_{part}", (wx, wy, pz), tyaw, size, color)
 
+    bx, by, byaw = lay.board_pose(places)
+    board_table_top = lay.table_top(lay.BOARD_ON[0])
+    cube(
+        "WoodenBoard",
+        (bx, by, board_table_top + lay.BOARD_THICKNESS / 2),
+        byaw,
+        (lay.BOARD_SIZE[0], lay.BOARD_SIZE[1], lay.BOARD_THICKNESS),
+        _BOARD,
+    )
+
     ax, ay, _ = lay.adapter_pose(places)
-    az = lay.TABLE_TOP + lay.ADAPTER_THICKNESS / 2
+    adapter_table_top = lay.table_top(lay.ADAPTER_TABLE)
+    az = adapter_table_top + lay.ADAPTER_THICKNESS / 2
     lines.extend(
         [
             '    def Cylinder "PandaAdapter" (',
@@ -398,25 +455,36 @@ def kitchen_statics_usda() -> str:
             f"        double height = {lay.ADAPTER_THICKNESS}",
             "        bool physics:collisionEnabled = 1",
             f"        color3f[] primvars:displayColor = [({_ADAPTER[0]}, {_ADAPTER[1]}, {_ADAPTER[2]})]",
+            *([hidden] if hidden else []),
             f"        double3 xformOp:translate = ({ax:.6f}, {ay:.6f}, {az:.6f})",
             '        uniform token[] xformOpOrder = ["xformOp:translate"]',
             "    }",
-            "}",
-            "",
         ]
     )
+    if visuals:
+        # the components' meshes, at the same poses as in the scene (all STL origins = bottom centre, see READMEs)
+        for table, tx, ty, tyaw in places:
+            mesh = visuals[f"table_{lay.TABLE_VERSION[table]}"]
+            lines.extend(_visual_reference(f"{table}_visual", mesh, (tx, ty, 0.0), tyaw))
+        lines.extend(_visual_reference("WoodenBoard_visual", visuals["board"], (bx, by, board_table_top), byaw))
+        ax, ay, ayaw = lay.adapter_pose(places)
+        lines.extend(
+            _visual_reference("PandaAdapter_visual", visuals["adapter"], (ax, ay, adapter_table_top), ayaw)
+        )
+    lines.extend(["}", ""])
     return "\n".join(lines)
 
 
 _CONTAINER_COLOR = (0.92, 0.92, 0.88)
 
 
-def container_usda(mass: float = 0.30) -> str:
-    """USD text of the bean container: one rigid body (root prim) with visible box colliders.
+def container_usda(mass: float = 0.30, visual: str | None = None) -> str:
+    """USD text of the bean container: one rigid body (root prim) with box colliders.
 
     The boxes are the container's real shape up to the ~4 mm corner roundings and the rounded bottom of the handle
-    leg; the full STL (1.6M triangles) is not needed without cameras. ``mass`` is authored on the root, PhysX
-    derives centre of mass and inertia from the boxes (uniform material)."""
+    leg (a PhysX moving body needs convex shapes; a convex hull would fill the cavity). ``mass`` is authored on the
+    root, PhysX derives centre of mass and inertia from the boxes (uniform material). ``visual`` (USD of
+    container01_v3, :mod:`visual_meshes`): show that mesh (no collision) and hide the boxes; ``None``: visible boxes."""
     lines = [
         "#usda 1.0",
         "(",
@@ -432,21 +500,35 @@ def container_usda(mass: float = 0.30) -> str:
         f"    float physics:mass = {float(mass):.6f}",
     ]
     for name, centre, half in container_collider_boxes():
+        handle = name.startswith("handle")
+        api = '["PhysicsCollisionAPI", "PhysxCollisionAPI"]' if handle else '["PhysicsCollisionAPI"]'
+        torsion = (
+            [
+                f"        float physxCollision:torsionalPatchRadius = {HANDLE_TORSIONAL_PATCH_RADIUS}",
+                f"        float physxCollision:minTorsionalPatchRadius = {HANDLE_TORSIONAL_PATCH_RADIUS}",
+            ]
+            if handle
+            else []
+        )
         lines.extend(
             [
                 f'    def Cube "{name}" (',
-                '        prepend apiSchemas = ["PhysicsCollisionAPI"]',
+                f"        prepend apiSchemas = {api}",
                 "    )",
                 "    {",
                 "        double size = 1",
                 "        bool physics:collisionEnabled = 1",
+                *torsion,
                 f"        color3f[] primvars:displayColor = [{_CONTAINER_COLOR}]",
+                *(['        token visibility = "invisible"'] if visual else []),
                 f"        double3 xformOp:translate = ({centre[0]:.6f}, {centre[1]:.6f}, {centre[2]:.6f})",
                 f"        float3 xformOp:scale = ({2 * half[0]:.6f}, {2 * half[1]:.6f}, {2 * half[2]:.6f})",
                 '        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]',
                 "    }",
             ]
         )
+    if visual:
+        lines.extend(_visual_reference("visual", visual, (0.0, 0.0, 0.0), 0.0))
     lines.extend(["}", ""])
     return "\n".join(lines)
 
@@ -464,56 +546,163 @@ def _write_content_addressed(text: str, stem: str, directory: str | os.PathLike 
     return str(path)
 
 
-def write_kitchen_statics_usda(directory: str | os.PathLike | None = None) -> str:
+def write_kitchen_statics_usda(
+    directory: str | os.PathLike | None = None, visuals: dict[str, str] | None = None
+) -> str:
     """Write :func:`kitchen_statics_usda` once (content-addressed, atomic) and return its path."""
-    return _write_content_addressed(kitchen_statics_usda(), "kitchen_statics", directory)
+    return _write_content_addressed(kitchen_statics_usda(visuals), "kitchen_statics", directory)
 
 
-def write_container_usda(directory: str | os.PathLike | None = None, mass: float = 0.30) -> str:
+def write_container_usda(
+    directory: str | os.PathLike | None = None, mass: float = 0.30, visual: str | None = None
+) -> str:
     """Write :func:`container_usda` once (content-addressed, atomic) and return its path."""
-    return _write_content_addressed(container_usda(mass), "container01_v2", directory)
+    return _write_content_addressed(container_usda(mass, visual), "container01_v2", directory)
 
 
-def container_footprint_world() -> dict[str, tuple[float, float, float, float]]:
-    """Nominal footprint of the container on the bottom table, env frame: ``{part: (x_min, x_max, y_min, y_max)}``
-    for the box (``"body"``) and the handle. Only valid for the axis-aligned placement (yaw 0 or 180 deg)."""
+def container_footprint_world() -> dict[str, tuple[tuple[float, float], ...]]:
+    """Nominal footprint of the container, env frame: ``{part: 4 corners (x, y)}`` for the box (``"body"``) and the
+    handle, counter-clockwise."""
     lay = kitchen_layout()
     c, s = math.cos(math.radians(lay.cup_yaw_deg)), math.sin(math.radians(lay.cup_yaw_deg))
-    if abs(s) > 1.0e-9:
-        raise ValueError("container_footprint_world() needs an axis-aligned container (yaw 0 or 180 deg).")
     parts = {
         "body": (CONTAINER_BODY_X, (-CONTAINER_HALF_Y, CONTAINER_HALF_Y)),
-        "handle": ((HANDLE_BAR_X[0], HANDLE_BAR_X[1]), (-HANDLE_HALF_Y, HANDLE_HALF_Y)),
+        "handle": (HANDLE_BAR_X, (-HANDLE_HALF_Y, HANDLE_HALF_Y)),
     }
     out = {}
     for name, ((x0, x1), (y0, y1)) in parts.items():
-        xs = sorted((lay.cup_pos[0] + c * x0, lay.cup_pos[0] + c * x1))
-        ys = sorted((lay.cup_pos[1] + c * y0, lay.cup_pos[1] + c * y1))
-        out[name] = (xs[0], xs[1], ys[0], ys[1])
+        corners = ((x0, y0), (x1, y0), (x1, y1), (x0, y1))
+        out[name] = tuple((lay.cup_pos[0] + c * x - s * y, lay.cup_pos[1] + s * x + c * y) for x, y in corners)
     return out
 
 
+def _in_board_frame(lay: KitchenLayout, x: float, y: float) -> tuple[float, float]:
+    """Env-frame point (x, y) -> the board frame (origin = board centre)."""
+    c, s = math.cos(math.radians(lay.board_yaw_deg)), math.sin(math.radians(lay.board_yaw_deg))
+    dx, dy = x - lay.board_pos[0], y - lay.board_pos[1]
+    return c * dx + s * dy, -s * dx + c * dy
+
+
 def placement_report() -> str:
-    """Where to put the real container on the middle table (for the real kitchen / sim-to-real)."""
+    """Where to put the real container on the wooden board (for the real kitchen / sim-to-real)."""
     lay = kitchen_layout()
-    end_x, front_y = lay.source_table_edges["end_x"], lay.source_table_edges["front_y"]
+    board = u_layout().BOARD_SIZE
     fp = container_footprint_world()
-    body, handle = fp["body"], fp["handle"]
-    grasp = (lay.cup_pos[0] + HANDLE_GRASP_POINT[0], lay.cup_pos[1] + HANDLE_GRASP_POINT[1])
+    corners = [_in_board_frame(lay, x, y) for part in fp.values() for x, y in part]
+    ox, oy = _in_board_frame(lay, lay.cup_pos[0], lay.cup_pos[1])
+    c, s = math.cos(math.radians(lay.cup_yaw_deg)), math.sin(math.radians(lay.cup_yaw_deg))
+    gx, gy, gz = HANDLE_GRASP_POINT
+    grasp = (lay.cup_pos[0] + c * gx - s * gy, lay.cup_pos[1] + s * gx + c * gy, lay.cup_pos[2] + gz)
+    reach = math.hypot(grasp[0] - lay.robot_pos[0], grasp[1] - lay.robot_pos[1])
+    turn = (lay.cup_yaw_deg - (lay.board_yaw_deg - 90.0) + 180.0) % 360.0 - 180.0
     return "\n".join(
         [
-            "Container 01 v2 on the middle (bottom) table, sides parallel to the table edges, handle pointing to the "
-            "table's end at the left table (robot side):",
-            f"  footprint origin (centre of the 190 x 120 mm footprint incl. handle): "
-            f"{100 * (end_x - lay.cup_pos[0]):.1f} cm from that end, {100 * (front_y - lay.cup_pos[1]):.1f} cm from "
-            f"the front edge; env frame x {lay.cup_pos[0]:.4f} m, y {lay.cup_pos[1]:.4f} m, on the top at "
-            f"z {lay.table_top:.3f} m",
-            f"  handle tip -> table end: {100 * (end_x - handle[1]):.1f} cm; box wall at the handle -> table end: "
-            f"{100 * (end_x - body[1]):.1f} cm; far box wall -> table end: {100 * (end_x - body[0]):.1f} cm",
-            f"  front box wall -> front edge: {100 * (front_y - body[3]):.1f} cm; back box wall -> front edge: "
-            f"{100 * (front_y - body[2]):.1f} cm; handle centre line -> front edge: "
-            f"{100 * (front_y - lay.cup_pos[1]):.1f} cm",
-            f"  handle grasp point (env frame): x {grasp[0]:.4f} m, y {grasp[1]:.4f} m, "
-            f"z {lay.table_top + HANDLE_GRASP_POINT[2]:.4f} m",
+            "Container 01 v2 on the wooden board (left table), in front of the mixer, sides parallel to the board's "
+            "edges, handle on the side facing the robot:",
+            f"  footprint origin (centre of the 190 x 120 mm footprint incl. handle): env frame "
+            f"x {lay.cup_pos[0]:.4f} m, y {lay.cup_pos[1]:.4f} m, on the board at z {lay.support_top:.3f} m, "
+            f"yaw {lay.cup_yaw_deg:.1f} deg",
+            f"  in the board frame: {100 * (board[1] / 2 - oy):.1f} cm from the board's edge at the table front, "
+            f"{100 * (board[0] / 2 - ox):.1f} / {100 * (board[0] / 2 + ox):.1f} cm from its two long edges",
+            f"  handle direction {abs(turn):.1f} deg from the board's long (763 mm) edges",
+            f"  closest corner -> board front edge: {100 * min(board[1] / 2 - y for _, y in corners):.1f} cm; "
+            f"-> long edges: {100 * min(board[0] / 2 - abs(x) for x, _ in corners):.1f} cm",
+            f"  handle grasp point (env frame): x {grasp[0]:.4f} m, y {grasp[1]:.4f} m, z {grasp[2]:.4f} m, "
+            f"{reach:.3f} m from the robot's joint-1 axis",
+        ]
+    )
+
+
+TABLE_TOP_DEPTH = 0.84
+"""Depth of the table top plate, flush with the table's front edge [m] (make_table.py, as in :func:`_table_boxes`)."""
+MIXER_BASE_PLATE_X = (-0.296, 0.161)
+"""Mixer base plate along the mixer's front axis (mixer frame) [m], as in :data:`MIXER_COLLIDER_BOXES`."""
+MIXER_BASE_PLATE_HALF_Y = 0.1115
+
+
+def real_setup_report() -> str:
+    """How to set up the real kitchen so it matches the training (sim-to-real), measured on the LEFT table.
+
+    Reference edges of the left table's top: its FRONT edge (facing the inside of the U) and its NEAR END (the end
+    touching the bottom table). All distances are horizontal, between real edges / axes, in mm."""
+    lay = kitchen_layout()
+    u = u_layout()
+    places = u.placements(u.TABLE_LENGTH, u.TABLE_WIDTH)
+    _, tx, ty, tyaw = next(p for p in places if p[0] == "TableLeft")
+    c, s = math.cos(math.radians(tyaw)), math.sin(math.radians(tyaw))
+
+    def table(x: float, y: float) -> tuple[float, float]:
+        """Env point -> (distance from the near end, distance from the front edge) [mm]."""
+        dx, dy = x - tx, y - ty
+        along, depth = c * dx + s * dy, -s * dx + c * dy  # table frame: along = length, depth = +y to the front
+        # rounded to a micrometre (+ 0.0) so that a flush edge prints as 0, not -0
+        return round(1000 * (along + u.TABLE_LENGTH / 2), 3) + 0.0, round(1000 * (u.TABLE_WIDTH / 2 - depth), 3) + 0.0
+
+    def env(point_local, origin, yaw_deg):
+        cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+        return origin[0] + cy * point_local[0] - sy * point_local[1], origin[1] + sy * point_local[
+            0
+        ] + cy * point_local[1]
+
+    def span(points):
+        ends = [table(*p) for p in points]
+        return (min(e[0] for e in ends), max(e[0] for e in ends)), (min(e[1] for e in ends), max(e[1] for e in ends))
+
+    def rect(x_range, y_range, origin, yaw_deg):
+        return span([env((x, y), origin, yaw_deg) for x in x_range for y in y_range])
+
+    jx, jy = u.joint1_world(places)
+    ax, ay, _ = u.adapter_pose(places)
+    j_end, j_front = table(jx, jy)
+    (a_end, _), (a_front, _) = rect(
+        (-u.ADAPTER_RADIUS, u.ADAPTER_RADIUS), (-u.ADAPTER_RADIUS, u.ADAPTER_RADIUS), (ax, ay), 0
+    )
+    bw, bl = u.BOARD_SIZE
+    (b_end0, b_end1), (b_front0, b_front1) = rect(
+        (-bw / 2, bw / 2), (-bl / 2, bl / 2), lay.board_pos, lay.board_yaw_deg
+    )
+    mixer = lay.mixer_pos, lay.mixer_yaw_deg
+    hy = MIXER_BASE_PLATE_HALF_Y
+    (m_end0, m_end1), (m_front0, m_front1) = rect(MIXER_BASE_PLATE_X, (-hy, hy), *mixer)
+    chute = table(*env((0.5 * sum(CHUTE_HOLE_X), 0.0), *mixer))
+    cup = lay.cup_pos, lay.cup_yaw_deg
+    (c_end0, c_end1), (c_front0, c_front1) = rect(CONTAINER_BODY_X, (-CONTAINER_HALF_Y, CONTAINER_HALF_Y), *cup)
+    handle_tip = table(*env((HANDLE_BAR_X[1], 0.0), *cup))
+    grasp = table(*env(HANDLE_GRASP_POINT[:2], *cup))
+    facing = (lay.robot_yaw_deg - tyaw) % 360.0  # robot front relative to the table's +x (along, away from the end)
+    return "\n".join(
+        [
+            "Real kitchen setup for the kitchen pour policy (left table; distances in mm from the left table top's "
+            "FRONT edge = edge facing the inside of the U, and its NEAR END = end touching the bottom table):",
+            "ROBOT (Franka Panda on the Ø350 x 10 mm adapter plate):",
+            f"  adapter plate edge: {a_end:.0f} from the near end, {a_front:.0f} from the front edge",
+            f"  joint-1 axis: {j_end:.0f} from the near end, {j_front:.0f} from the front edge, base at "
+            f"z {1000 * lay.robot_pos[2]:.0f} (table top {1000 * lay.table_top:.0f} + plate)",
+            f"  facing: turned {facing:.0f} deg from 'along the table, away from the near end' towards 'straight out "
+            "over the front edge' (diagonally into the U)",
+            "  start pose (rad): "
+            + ", ".join(f"{q:.4f}" for q in lay.robot_home)
+            + f"; gripper open {lay.gripper_open}",
+            f"WOODEN BOARD ({1000 * bw:.0f} x {1000 * bl:.0f} x {1000 * u.BOARD_THICKNESS:.0f} mm, "
+            f"{1000 * bl:.0f} side across the table):",
+            f"  front edge {b_front0:.0f} from the table's front edge, back edge "
+            f"{TABLE_TOP_DEPTH * 1000 - b_front1:.0f} from the top's back edge "
+            f"({TABLE_TOP_DEPTH * 1000:.0f} mm deep top)",
+            f"  sides {b_end0:.0f} and {b_end1:.0f} from the near end (centred on the table's length)",
+            "MIXER (front = bowl / chute side towards the table's front edge, on the board):",
+            f"  base plate ({1000 * (MIXER_BASE_PLATE_X[1] - MIXER_BASE_PLATE_X[0]):.0f} x {2000 * hy:.0f} mm): front "
+            f"edge {m_front0:.0f} from the table's front edge = {m_front0 - b_front0:.0f} from the board's front edge,"
+            f" sides {m_end0:.0f} and {m_end1:.0f} from the near end (centred on the board)",
+            f"  chute hole centre: {chute[0]:.0f} from the near end, {chute[1]:.0f} from the front edge",
+            "CONTAINER (container01 v2/v3, half full = 351 beans, sides parallel to the board's edges, handle towards "
+            "the near end / the robot):",
+            f"  box (160 x 120 mm): front wall {c_front0:.0f} from the table's front edge = {c_front0 - b_front0:.0f} "
+            f"from the board's front edge; back wall {m_front0 - c_front1:.0f} in front of the mixer's base plate",
+            f"  box walls {c_end0:.0f} (handle side) and {c_end1:.0f} from the near end; handle tip "
+            f"{handle_tip[0]:.0f} from the near end = {handle_tip[0] - b_end0:.0f} from the board's side edge",
+            f"  handle centre line: {handle_tip[1]:.0f} from the table's front edge; grasp point "
+            f"{grasp[0]:.0f} from the near end, 20 mm below the rim",
+            "TOLERANCES the policy was trained with (place more precisely than this): container +-5 mm / +-3 deg, "
+            "mixer +-5 mm / +-2 deg, robot start joints +-0.03 rad; the robot base had no noise (mount it exactly).",
         ]
     )

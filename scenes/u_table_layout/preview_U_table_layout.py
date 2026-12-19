@@ -13,7 +13,6 @@ The board and mixer are shown for placement only (visual, no collision). --drop-
 """
 
 import argparse
-import math
 import os
 import sys
 
@@ -27,30 +26,10 @@ import trimesh  # noqa: E402
 from make_table import build_parser  # noqa: E402
 
 
-MUJOCO_BOARD_ON = ("TableLeft", 0.0, 0.0385)
-MUJOCO_MIXER_ON = ("TableLeft", 0.0, 0.06)
-MUJOCO_CONTAINER_ON_BOARD = (0.0, 0.2815)
-
-
-def mujoco_board_pose(places):
-    return u_layout.on_table(places, *MUJOCO_BOARD_ON, 0.0)
-
-
-def mujoco_mixer_pose(places):
-    return u_layout.on_table(places, *MUJOCO_MIXER_ON, 90.0)
-
-
-def mujoco_container_pose(places):
-    bx, by, byaw = mujoco_board_pose(places)
-    x, y = u_layout.to_world(bx, by, byaw, *MUJOCO_CONTAINER_ON_BOARD)
-    jx, jy = u_layout.joint1_world(places)
-    return x, y, math.degrees(math.atan2(jy - y, jx - x))
-
-
 def board_extra(places, top: float):
     mesh = trimesh.load(u_layout.BOARD_STL, force="mesh")
     mesh.apply_scale(0.001)  # STL in mm -> m
-    x, y, yaw = mujoco_board_pose(places)
+    x, y, yaw = u_layout.board_pose(places)
     print(f"[INFO] Wooden board x={x:+.3f} y={y:+.3f} m, yaw={yaw:+.0f} deg, "
           f"on {u_layout.BOARD_ON[0]} at z={top:.3f}")
     return ("WoodenBoard", mesh, (x, y, top), yaw, (0.92, 0.92, 0.88, 1.0))
@@ -60,7 +39,7 @@ def mixer_extra(places, top: float, board_present: bool):
     mesh = trimesh.load(u_layout.MIXER_STL, force="mesh")
     mesh.apply_scale(0.001)  # STL in mm -> m
     mesh.apply_translation((0, 0, u_layout.MIXER_BOTTOM_OFFSET))  # bottom of the mixer -> z = 0 (as its USD)
-    x, y, yaw = mujoco_mixer_pose(places)
+    x, y, yaw = u_layout.mixer_pose(places)
     mixer_z = top + (u_layout.BOARD_THICKNESS if board_present else 0.0)
     support = "board" if board_present else u_layout.MIXER_ON[0]
     print(f"[INFO] Mixer        x={x:+.3f} y={y:+.3f} m, yaw={yaw:+.0f} deg, "
@@ -76,10 +55,10 @@ def container_extra(places, top: float, board_present: bool):
             mesh = mesh.simplify_quadric_decimation(face_count=150_000)
         except Exception:  # noqa: BLE001  (package missing: show the full mesh, slower to load)
             pass
-    x, y, yaw = mujoco_container_pose(places)
+    x, y, yaw = u_layout.container_pose(places)
     z = top + (u_layout.BOARD_THICKNESS if board_present else 0.0)
     support = "board" if board_present else u_layout.BOARD_ON[0]
-    print(f"[INFO] Container    x={x:+.3f} y={y:+.3f} m, yaw={yaw:+.0f} deg (handle at the robot), "
+    print(f"[INFO] Container    x={x:+.3f} y={y:+.3f} m, yaw={yaw:+.0f} deg (handle towards the robot), "
           f"on {support} at z={z:.3f}")
     return ("Container", mesh, (x, y, z), yaw, (0.30, 0.55, 0.85, 1.0))
 

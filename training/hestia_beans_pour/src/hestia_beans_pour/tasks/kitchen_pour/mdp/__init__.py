@@ -43,5 +43,5 @@ from .observations import (
     tcp_pose_b_obs,
     tcp_to_grasp_c_obs,
 )
-from .rewards import DeltaReward, grasp_quality, kitchen_pour_potential_terms
-from .terminations import cup_dropped
+from .rewards import DeltaReward, grasp_quality, kitchen_pour_potential_terms, mixer_contact_penalty
+from .terminations import cup_dropped, kitchen_nonfinite_failure, kitchen_pour_success

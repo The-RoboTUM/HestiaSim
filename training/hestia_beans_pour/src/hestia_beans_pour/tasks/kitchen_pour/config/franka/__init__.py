@@ -3,7 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Gym registration of the kitchen beans-pour task."""
+"""Gym registration of the kitchen beans-pour tasks.
+
+* ``HestiaBeansPour-Franka-Kitchen-Motion``: phase 1, no beans (learn the motions fast).
+* ``HestiaBeansPour-Franka-Kitchen-Pour``: phase 2 / full task, with beans (fine-tune phase 1 via ``--checkpoint``).
+"""
 
 import gymnasium as gym
 
@@ -16,5 +20,15 @@ gym.register(
     kwargs={
         "env_cfg_entry_point": "hestia_beans_pour.tasks.kitchen_pour.kitchen_env_cfg:FrankaKitchenPourEnvCfg",
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaKitchenPourPPORunnerCfg",
+    },
+)
+
+gym.register(
+    id="HestiaBeansPour-Franka-Kitchen-Motion",
+    entry_point="hestia_beans_pour.tasks.kitchen_pour.kitchen_env:FrankaKitchenPourEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "hestia_beans_pour.tasks.kitchen_pour.kitchen_env_cfg:FrankaKitchenMotionEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaKitchenMotionPPORunnerCfg",
     },
 )

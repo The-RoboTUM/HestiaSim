@@ -127,7 +127,7 @@ def kitchen_pour_potential_terms(env: FrankaKitchenPourEnv, **params) -> dict[st
         open_hand_fraction=p["approach_open_hand_fraction"],
     )
     grasp = grasp_quality(env, p["grasp_reach"], p["grasp_preload_position"])
-    height = env.cup_pose_e()[:, 2] - env.table_top
+    height = env.cup_pose_e()[:, 2] - env.support_top
     lift = grasp * (height / float(p["lift_height"])).clamp(0.0, 1.0)
 
     # pouring lip (= centre of the opening while upright, the lowest rim point when tilted)
@@ -185,6 +185,16 @@ class DeltaReward(ManagerTermBase):
         return delta / max(float(env.step_dt), 1.0e-6)
 
 
+def mixer_contact_penalty(env: FrankaKitchenPourEnv, force_scale: float = 20.0) -> torch.Tensor:
+    """Contact with the mixer by the robot or the container, in ``[0, 1]`` per step (only beans may touch it).
+
+    ``min(1, total contact force / force_scale)``: a light touch costs a little, a push the full weight. With the
+    reward manager's ``step_dt`` the configured (negative) weight is the cost per second of full contact.
+    """
+    robot, cup = env.mixer_contact_forces()
+    return torch.clamp((robot.sum(dim=-1) + cup) / float(force_scale), 0.0, 1.0)
+
+
 __all__ = [
     "DEFAULT_POTENTIAL_PARAMS",
     "DeltaReward",
@@ -192,5 +202,6 @@ __all__ = [
     "grasp_quality",
     "handle_grasp_to_tcp_quat",
     "kitchen_pour_potential_terms",
+    "mixer_contact_penalty",
     "tcp_handle_grasp_pose_tanh",
 ]
