@@ -14,8 +14,8 @@ items:
                                         # own axes (+x = handle side), so the container has x 0..0.235, y 0..0.10, z 0..0.08
     contents: [beans]
     at: pickup_zone                     # handed to the module here: the start of the pour (11.28 meeting)
-    # pose kept from container01 (2026-12-13): corner (0.205, 0.0237), yaw 10.5 deg = handle (+x) towards the Panda's
-    # joint 1. container02 (235 x 100 mm) then covers x 0.187..0.436, y 0.024..0.165: inside the pickup zone, in front
-    # of the mixer's foot (y 0.296). (container01: from preview_U_table_layout.py MUJOCO_CONTAINER_ON_BOARD (0, 0.2815)
-    # = its bottom centre (0.2875, 0.1); corner = centre + rot(10.5) * (-0.095, -0.06).)
-    pose: [0.205, 0.0237, 0.0, 10.5]
+    # 2026-12-18 (draft): yaw 0 = sides parallel to the board's edges, handle (+x) on the side facing the Panda; same
+    # corner. container02 (235 x 100 mm) then covers x 0.205..0.440, y 0.024..0.124: inside the pickup zone, in front
+    # of the mixer's foot (y 0.296). Before: pose kept from container01 (2026-12-13), corner (0.205, 0.0237), yaw
+    # 10.5 deg = handle towards the Panda's joint 1.
+    pose: [0.205, 0.0237, 0.0, 0.0]

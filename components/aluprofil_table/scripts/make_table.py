@@ -115,6 +115,20 @@ def corner_wedge(corner, along, down: float, out: float, thick: float) -> trimes
     return mesh
 
 
+def triangle_wedge(p0, p1, p2, thick: float) -> trimesh.Trimesh:
+    """Solid triangular wedge (bracket, gusset) with corners p0, p1, p2, extruded ``thick`` across its plane,
+    centred on it."""
+    p = [np.asarray(q, float) for q in (p0, p1, p2)]
+    n = np.cross(p[1] - p[0], p[2] - p[0])
+    w = n / np.linalg.norm(n) * thick / 2
+    verts = [q + w for q in p] + [q - w for q in p]
+    faces = [[0, 1, 2], [3, 5, 4], [0, 3, 4], [0, 4, 1], [1, 4, 5], [1, 5, 2], [2, 5, 3], [2, 3, 0]]
+    mesh = trimesh.Trimesh(verts, faces, process=False)
+    if mesh.volume < 0:
+        mesh.invert()
+    return mesh
+
+
 def plate_section(
     width: float,
     thickness: float,
@@ -260,6 +274,10 @@ def build_table(
     bracket_leg: float = 0.0,
     bracket_rail: float = 0.0,
     board: float = 0.0,
+    mast_top: float = 0.0,
+    arm_length: float = 0.0,
+    arm_brace: float = 0.0,
+    splice: tuple[float, float, float] = (0.0, 0.0, 0.0),
 ) -> dict[str, trimesh.Trimesh]:
     """Build the table parts. Origin is on the floor, at the table center.
 
@@ -454,6 +472,53 @@ def build_table(
         wood = trimesh.creation.extrude_polygon(outline, board)
         wood.apply_translation((0, 0, top))
         parts["board"] = wood
+    if tall_back and mast_top > foot + back_leg + size:
+        # mast (2026-12-14, draft, not built yet): a short 80x80 post standing on the back crossbar above the middle
+        # back upright, its top at mast_top above the floor; arm: an 80x80 cantilever from the mast's inner face
+        # towards the table's front (the inside of the U), its top flush with the mast's top
+        x_m = post_x[len(post_x) // 2]
+        y_b = back * (width / 2 - h)
+        d = -back  # back -> front
+        z0 = foot + back_leg + size  # top of the crossbar = the mast's foot
+        parts["mast"] = profile_bar(section, mast_top - z0, "z", (x_m, y_b, (z0 + mast_top) / 2))
+        # mast foot -> old structure (middle back upright + crossbar), design draft, sizes assumed, not measured:
+        # - two angle brackets, as the table's other brackets (bracket_leg up the mast x bracket_rail along the
+        #   crossbar's top), on both sides of the mast (+-x)
+        # - one flat splice plate on the outer (back) face: splice = (height above the crossbar on the mast, height
+        #   below the crossbar on the old upright, thickness); it ties mast, crossbar and old upright together so the
+        #   mast's bending moment does not rest on the crossbar's slot alone
+        if bracket_leg > 0 and bracket_rail > 0:
+            for sx in (1, -1):
+                c = np.array([x_m + sx * h, y_b, z0])
+                parts[f"mast_bracket_{'p' if sx > 0 else 'n'}"] = triangle_wedge(
+                    c, c + (sx * bracket_rail, 0, 0), c + (0, 0, bracket_leg), size)
+        up, down, t = splice
+        if t > 0 and up + down > 0:
+            z_lo, z_hi = z0 - size - down, z0 + up
+            plate_m = trimesh.creation.box(extents=(size, t, z_hi - z_lo))
+            plate_m.apply_translation((x_m, y_b + back * (h + t / 2), (z_lo + z_hi) / 2))
+            parts["mast_splice_plate"] = plate_m
+        if arm_length > 0:
+            y0 = y_b + d * h  # the mast's inner face
+            z_arm = mast_top - size  # the arm's underside
+            parts["mast_arm"] = profile_bar(section, arm_length, "y", (x_m, y0 + d * arm_length / 2, mast_top - h))
+            if arm_brace > 0:
+                # 45 deg knee brace (80x80) under the arm: from the mast's inner face, arm_brace below the arm, to the
+                # arm's underside, arm_brace out from the mast (centre line; ends mitred 45 deg, flush on the faces)
+                lo = np.array([x_m, y0, z_arm - arm_brace])
+                hi = np.array([x_m, y0 + d * arm_brace, z_arm])
+                e = (hi - lo) / np.linalg.norm(hi - lo)
+                # square-cut bar, lengthened by half a profile at both ends: its outer edges then end on the faces
+                # (as a 45 deg mitre would); the rest is hidden inside the mast / arm
+                parts["mast_arm_brace"] = profile_between(section, lo - e * h, hi + e * h)
+                # 45 deg joint at each end: a gusset in the acute corner between the brace's upper face and the
+                # mast face / the arm underside (legs bracket_leg)
+                k = h * np.sqrt(2)  # half the profile, measured along a face it meets at 45 deg
+                a = bracket_leg if bracket_leg > 0 else size
+                c = lo + (0, 0, k)  # brace upper face meets the mast face
+                parts["mast_arm_brace_joint_lo"] = triangle_wedge(c, c + (0, 0, a), c + e * a, size)
+                c = hi - (0, d * k, 0)  # brace upper face meets the arm underside
+                parts["mast_arm_brace_joint_hi"] = triangle_wedge(c, c - (0, d * a, 0), c - e * a, size)
     return parts
 
 
@@ -504,6 +569,10 @@ def build_from_args(args: argparse.Namespace) -> dict[str, trimesh.Trimesh]:
         bracket_leg=args.bracket_leg,
         bracket_rail=args.bracket_rail,
         board=args.board,
+        mast_top=args.mast_top,
+        arm_length=args.arm_length,
+        arm_brace=args.arm_brace,
+        splice=tuple(args.mast_splice),
     )
 
 
@@ -546,6 +615,24 @@ def build_parser() -> argparse.ArgumentParser:
         "--board", type=float, default=0.0,
         help="Wooden board on the top, thickness [m] (0 = none; the U's bottom table: 0.015). It covers the whole "
         "table (length x width) and is notched around the back uprights.",
+    )
+    parser.add_argument(
+        "--mast-top", type=float, default=0.0,
+        help="Short 80x80 post on the back crossbar above the middle back upright, its top at this height [m] "
+        "(0 = none; the U's bottom table v3: 2.3).",
+    )
+    parser.add_argument(
+        "--arm-length", type=float, default=0.0,
+        help="80x80 cantilever from the mast towards the table's front, top flush with the mast [m] (0 = none; v3: 1.5).",
+    )
+    parser.add_argument(
+        "--arm-brace", type=float, default=0.0,
+        help="45 deg 80x80 knee brace under the arm: distance from the inner corner to each end along mast / arm [m] "
+        "(0 = none; v3: 0.5).",
+    )
+    parser.add_argument(
+        "--mast-splice", type=float, nargs=3, default=(0.20, 0.20, 0.008), metavar=("UP", "DOWN", "T"),
+        help="Splice plate on the back face at the mast foot: length up the mast, down the old upright, thickness [m].",
     )
     parser.add_argument(
         "--plate-side", choices=("+y", "-y", "center"), default="+y", help="Long edge the top is flush with."
