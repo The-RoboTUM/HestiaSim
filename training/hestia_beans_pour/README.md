@@ -266,6 +266,23 @@ the horizontal grasp and layout v3): **not solved yet.**
 Training penalizes touching the mixer: `mixer_contact` (weight −2, per second of full contact,
 `min(1, force / 20 N)`; beans touching it do not count).
 
+### Grasp, then cuRobo to the pour start
+
+`scripts/grasp_to_pour_start.py` chains the subtasks in Isaac Sim: the RL grasp policy (`HestiaBeansPour-Franka-Kitchen-Grasp`)
+lifts the container, then [cuRobo](https://github.com/NVlabs/curobo) v0.9.0 plans to the pour start around the kitchen and
+mixer boxes with the container and finger extensions attached to the hand, and the arm follows the plan at 30 Hz.
+cuRobo runs in its own process (`scripts/curobo_planner_service.py`) and warms up while Isaac starts, so grasp, plan
+(~0.3 s) and move run without a pause. The goal is the container pose that defines `ROBOT_POUR_START`: with the RL
+policy's grip (container ~1 cm lower and ~9° tilted vs. the scripted grasp), `ROBOT_POUR_START` itself puts the
+container ~5 mm into the mixer bowl wall. Result (2026-12-20): no mixer contact, container 0.6 cm from the goal, corner
+4.4 cm above the chute, end joints 0.27 rad from `ROBOT_POUR_START` with 0.136 rad joint margin. cuRobo is not in
+`uv.lock` (adding it downgrades `nvidia-nvvm`); the script's docstring has the install command.
+
+```bash
+OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/grasp_to_pour_start.py \
+  --checkpoint logs/rsl_rl/franka_kitchen_grasp/<run>/model_299.pt --visualizer kit --real_time
+```
+
 ### Checkpoints
 
 Checkpoints: the PPO algorithm (`config/franka/agents/percent_checkpoint_ppo.py`, chosen through the agent cfg's
