@@ -78,3 +78,13 @@ class FrankaKitchenMotionPPORunnerCfg(FrankaKitchenPourPPORunnerCfg):
 
     max_iterations = 1500
     run_name = "motion"
+
+
+@configclass
+class FrankaKitchenPourFromStartPPORunnerCfg(FrankaKitchenPourPPORunnerCfg):
+    """Pour subtask (``HestiaBeansPour-Franka-Kitchen-PourFromStart``): from the pour start with the container in the
+    hand. Own experiment folder (``logs/rsl_rl/franka_kitchen_pour_from_start/``)."""
+
+    max_iterations = 1500
+    experiment_name = "franka_kitchen_pour_from_start"
+    run_name = "from_pour_start_level_r15"

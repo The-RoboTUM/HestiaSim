@@ -266,6 +266,29 @@ the horizontal grasp and layout v3): **not solved yet.**
 Training penalizes touching the mixer: `mixer_contact` (weight −2, per second of full contact,
 `min(1, force / 20 N)`; beans touching it do not count).
 
+### Pour subtask (from the pour start)
+
+`HestiaBeansPour-Franka-Kitchen-PourFromStart` (`kitchen_pour/pour_start_env_cfg.py`) trains only the pour: every
+episode starts at `ROBOT_POUR_START` (±0.02 rad per joint), the hand closed on the handle with the nominal handle
+grasp, the container with 200 beans in the hand (`FrankaKitchenPourEnv.reset_pour_start_scene`), the mixer with its
+placement noise. Same observations and actions as the full task; the gripper cannot open (both of its commands are the
+closed position). 10 s episodes, no success termination.
+
+Rewards are level rewards per second (`mdp/pour_start.py`) on Jakub's stage qualities and the bean fractions: hold
+(0.5), pouring lip at the target above the chute (1), lip over the chute and tilted (3, pour radius 15 cm instead of
+6 cm), delivered fraction (6), spilled fraction (−3), plus the failure penalty, mixer contact and regularizers. Two
+earlier runs (2026-12-20) did not pour: Jakub's difference rewards unchanged held still until the timeout (0 beans in
+100 iterations); with level rewards and the 6 cm radius the pour term never paid, because at the pour start the lip is
+12–16 cm from the chute centre.
+
+```bash
+OPENBLAS_NUM_THREADS=1 .venv/bin/isaaclab train --rl_library rsl_rl --task HestiaBeansPour-Franka-Kitchen-PourFromStart \
+  --num_envs 1024 --max_iterations 1500   # ~31 s per iteration on an RTX 5090 (1024 x 200 beans)
+# watch a checkpoint, the start pose shown for 10 s before each episode
+OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/play_with_pause.py \
+  --checkpoint logs/rsl_rl/franka_kitchen_pour_from_start/<run>/model_10pct.pt --visualizer kit
+```
+
 ### Grasp, then cuRobo to the pour start
 
 `scripts/grasp_to_pour_start.py` chains the subtasks in Isaac Sim: the RL grasp policy (`HestiaBeansPour-Franka-Kitchen-Grasp`)

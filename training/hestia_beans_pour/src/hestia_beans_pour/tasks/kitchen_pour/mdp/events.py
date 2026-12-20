@@ -19,3 +19,9 @@ def reset_kitchen_scene(env: FrankaKitchenPourEnv, env_ids: torch.Tensor | slice
     """Robot to (noisy) home, container to its (noisy) spot on the board, half full of beans; mixer
     to its (noisy) spot on the board. The noise ranges are fields of the env cfg."""
     env.reset_kitchen_scene(env_ids)
+
+
+def reset_pour_start_scene(env: FrankaKitchenPourEnv, env_ids: torch.Tensor | slice) -> None:
+    """Pour subtask: arm at the (noisy) pour start, container with its beans in the closed hand, mixer at its (noisy)
+    spot on the board."""
+    env.reset_pour_start_scene(env_ids)

@@ -31,7 +31,7 @@ from hestia_beans_pour.tasks.pour.mdp.terminations import (
 )
 
 from .actions_cfg import NoisyEMARelativeJointPositionActionCfg
-from .events import reset_kitchen_scene
+from .events import reset_kitchen_scene, reset_pour_start_scene
 from .observations import (
     bean_fractions_obs,
     cup_pose_b_obs,
@@ -43,5 +43,6 @@ from .observations import (
     tcp_pose_b_obs,
     tcp_to_grasp_c_obs,
 )
+from .pour_start import bean_fraction_level, pour_stage_level
 from .rewards import DeltaReward, grasp_quality, kitchen_pour_potential_terms, mixer_contact_penalty
 from .terminations import cup_dropped, kitchen_nonfinite_failure, kitchen_pour_success

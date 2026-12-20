@@ -396,6 +396,73 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         index_fill_(self.episode_succeeded, env_ids, False)
         index_fill_(self._success_dwell_count, env_ids, 0)
 
+    def reset_pour_start_scene(self, env_ids: torch.Tensor | slice) -> None:
+        """Pour subtask: the arm at the pour start (``cfg.pour_start_joint_pos`` + noise), the hand closed on the
+        handle with the nominal handle grasp, the container (with its beans) in the hand.
+
+        The mixer keeps the placement noise of :meth:`reset_kitchen_scene`. The container pose follows from the TCP
+        pose (forward kinematics right after the joint write) and the handle grasp: of the two equivalent grasps
+        (fingers swapped) the one that leaves the container upright.
+        """
+        if isinstance(env_ids, slice):
+            env_ids = torch.arange(self.num_envs, device=self.device)[env_ids]
+        env_ids = env_ids.to(device=self.device, dtype=torch.long)
+        n = env_ids.numel()
+        if n == 0:
+            return
+        self.reset_kitchen_scene(env_ids)
+        cfg = self.cfg
+
+        # arm at the pour start + noise (inside the joint limits), at rest; fingers on the handle, commanded closed
+        limits = self._joint_pos_limits_t[env_ids][:, self._arm_joint_ids]
+        start = torch.tensor(cfg.pour_start_joint_pos, device=self.device, dtype=torch.float32)
+        arm_q = start.expand(n, -1) + (torch.rand((n, 7), device=self.device) * 2.0 - 1.0) * float(
+            cfg.pour_start_joint_noise
+        )
+        arm_q = torch.minimum(torch.maximum(arm_q, limits[..., 0]), limits[..., 1])
+        finger_q = torch.full((n, 2), 0.5 * self._gripper_grasp_width, device=self.device)
+        closed = torch.zeros_like(finger_q)
+        robot = self._robot
+        robot.write_joint_position_to_sim_index(position=arm_q, joint_ids=self._arm_joint_ids, env_ids=env_ids)
+        robot.write_joint_velocity_to_sim_index(
+            velocity=torch.zeros_like(arm_q), joint_ids=self._arm_joint_ids, env_ids=env_ids
+        )
+        robot.set_joint_position_target_index(target=arm_q, joint_ids=self._arm_joint_ids, env_ids=env_ids)
+        robot.write_joint_position_to_sim_index(position=finger_q, joint_ids=self._finger_joint_ids, env_ids=env_ids)
+        robot.write_joint_velocity_to_sim_index(velocity=closed, joint_ids=self._finger_joint_ids, env_ids=env_ids)
+        robot.set_joint_position_target_index(target=closed, joint_ids=self._finger_joint_ids, env_ids=env_ids)
+        self.action_manager.get_term("gripper_action").set_reset_position(closed[:, :1], env_ids=env_ids)
+
+        # container from the TCP pose (the joint write invalidates the link poses: this read runs the kinematics)
+        tcp = self.tcp_pose_e()[env_ids]
+        grasp_q = self._desired_grasp_tcp_quat_c[env_ids]
+        flip = torch.zeros_like(grasp_q)
+        flip[:, 2] = 1.0  # 180 deg about the TCP z axis (fingers swapped), as in rewards.handle_grasp_to_tcp_quat
+        best_quat, best_up = None, None
+        for q_c in (grasp_q, math_utils.quat_mul(grasp_q, flip)):
+            cup_quat = math_utils.quat_mul(tcp[:, 3:7], math_utils.quat_conjugate(q_c))
+            z_axis = torch.zeros((n, 3), device=self.device)
+            z_axis[:, 2] = 1.0
+            up = math_utils.quat_apply(cup_quat, z_axis)[:, 2]
+            if best_quat is None:
+                best_quat, best_up = cup_quat, up
+            else:
+                better = (up > best_up)[:, None]
+                best_quat = torch.where(better, cup_quat, best_quat)
+                best_up = torch.maximum(up, best_up)
+        cup_quat = math_utils.quat_unique(best_quat)
+        cup_pos = tcp[:, :3] - math_utils.quat_apply(cup_quat, self._handle_grasp_point_c.expand(n, -1))
+        cup_pose = torch.cat((cup_pos + self.env_origins[env_ids], cup_quat), dim=-1)
+        self._source_cup.write_root_pose_to_sim_index(root_pose=cup_pose, env_ids=env_ids)
+        self._source_cup.write_root_velocity_to_sim_index(
+            root_velocity=torch.zeros((n, 6), device=self.device), env_ids=env_ids
+        )
+        self._reset_beans(env_ids, cup_pose)
+        self._bean_region_cache = None
+        self._bean_region_cache_step = -1
+        self._bean_pos_e_cache = None
+        self._bean_pos_e_cache_step = -1
+
     def _reset_beans(self, env_ids: torch.Tensor, cup_pose_w: torch.Tensor) -> None:
         """Bean lattice inside the (restored) container, at rest (same scheme as the pour env)."""
         if self._beans is None:
