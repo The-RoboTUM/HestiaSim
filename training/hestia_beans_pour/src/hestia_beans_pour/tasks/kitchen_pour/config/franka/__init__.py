@@ -32,3 +32,13 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:FrankaKitchenMotionPPORunnerCfg",
     },
 )
+
+gym.register(
+    id="HestiaBeansPour-Franka-Kitchen-Grasp",
+    entry_point="hestia_beans_pour.tasks.kitchen_pour.kitchen_env:FrankaKitchenPourEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": "hestia_beans_pour.tasks.kitchen_pour.grasp_env_cfg:FrankaKitchenGraspEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_grasp_ppo_cfg:FrankaKitchenGraspPPORunnerCfg",
+    },
+)
