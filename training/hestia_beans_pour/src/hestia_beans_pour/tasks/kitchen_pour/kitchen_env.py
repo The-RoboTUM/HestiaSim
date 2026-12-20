@@ -7,9 +7,9 @@
 
 Scene (env frame = U-layout world frame, see :mod:`.layout`): three aluprofil tables in a U, the Franka Panda on its
 adapter plate on the left table in the scene's mounting pose, the wooden board on the left table, the mixer (kinematic,
-chute hole open) on the board, and the bean container (``components/container``, container01 v2) half full of rigid
+chute hole open) on the board, and the bean container (``components/container02``, container02 v2) half full of rigid
 beans at a fixed spot on the board in front of the mixer, its handle towards the robot. The robot grasps it at
-the handle from above.
+the handle with the gripper horizontal, pointing along the handle into the container (as the real robot does).
 
 Every reset puts the robot in its home pose and the container and mixer at their spots, each with a little noise
 (sim-to-real robustness; the policy never observes them). Helper names mirror the pour env (``cup_pose_e``,
@@ -30,7 +30,7 @@ from isaaclab.utils import math as math_utils
 
 from ..pour.beans import bean_bounding_radius
 from ..pour.geometry import points_inside_box
-from .kitchen_env_cfg import beans_local_positions, configure_scene
+from .kitchen_env_cfg import FINGER_EXTENSION, beans_local_positions, configure_scene
 from .layout import (
     CHUTE_TOP_CENTRE,
     CONTAINER_CAVITY_CENTRE_X,
@@ -110,7 +110,10 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         self._arm_home = torch.tensor([float(joint_pos[name]) for name in ARM_JOINTS], device=dev)
         self._gripper_open_position = float(joint_pos["panda_finger_joint.*"])
         self._gripper_open_width = 2.0 * self._gripper_open_position
-        self._gripper_grasp_width = HANDLE_WIDTH
+        # gripper_width() is the sum of the two finger joints; with the finger extensions (gripper02) the tip pads are
+        # 2 * FINGER_EXTENSION["grip_y"] closer than that, so the joint sum when the pads touch the handle is larger
+        # than the handle's width
+        self._gripper_grasp_width = 2.0 * (0.5 * HANDLE_WIDTH - FINGER_EXTENSION["grip_y"])
 
         # nominal container and mixer poses (env frame), the table height and the board top (container / mixer stand)
         self.table_top = float(cfg.table_top)
@@ -247,7 +250,8 @@ class FrankaKitchenPourEnv(ManagerBasedRLEnv):
         return torch.acos(torch.clamp(up[:, 2], -1.0, 1.0))
 
     def gripper_width(self) -> torch.Tensor:
-        """Distance between the two fingers [m]."""
+        """Sum of the two finger joint positions [m] (the finger frames' distance; the gripper02 tip pads are
+        ``2 * FINGER_EXTENSION["grip_y"]`` closer, i.e. 7.4 mm less)."""
         finger_pos = self._robot.data.joint_pos.torch[:, self._finger_joint_ids]
         width = finger_pos.sum(dim=-1)
         valid = torch.isfinite(finger_pos).all(dim=-1) & torch.isfinite(width)

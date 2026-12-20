@@ -28,24 +28,28 @@ def layout():
 
 def test_poses_match_the_u_scene(layout):
     k = layout.kitchen_layout()
-    # values of scenes/u_table_layout/README.md (layout v2: side tables 345 mm along the bottom table's ends)
-    assert layout.U_LAYOUT_FILE.name == "u_layout_v2.py"
+    # values of scenes/u_table_layout/README.md (layout v3 = v2's tables, side tables 345 mm along the bottom table's
+    # ends; board, mixer and container from the mixer station's module files)
+    assert layout.U_LAYOUT_FILE.name == "u_layout_v3.py"
     assert k.robot_pos == pytest.approx((1.131, 0.304, 0.69), abs=1e-3)
     assert k.robot_yaw_deg == pytest.approx(135.0)
-    assert k.robot_home == pytest.approx((0.0, 0.0, 0.0, -1.57079, 0.0, 1.57079, -0.7853))
+    # u_layout_v3.ROBOT_SCENE_POSE: sim draft, the pregrasp pose of the horizontal handle grasp (not a real-robot pose)
+    assert k.robot_home == pytest.approx((-0.106, 0.6, -0.158, -2.761, -2.589, 1.436, 0.974))
     assert k.table_top == pytest.approx(0.68)  # the robot's (left) table is v1
     assert k.support_top == pytest.approx(0.68 + 0.019)
     assert k.board_pos == pytest.approx((1.3415, 1.035, 0.68), abs=1e-4)
     assert k.board_yaw_deg == pytest.approx(90.0)
-    assert k.mixer_pos[:2] == pytest.approx((1.32, 1.035), abs=1e-4)
+    # the station's mixer (module/mixer_station, 97 mm further back than v2's MIXER_ON since commit 4bfe783)
+    assert k.mixer_pos[:2] == pytest.approx((1.417, 1.035), abs=1e-4)
     assert k.mixer_pos[2] == pytest.approx(0.699 + 0.233)
-    assert k.mixer_yaw_deg == pytest.approx(180.0)
+    assert k.mixer_yaw_deg % 360.0 == pytest.approx(180.0)
 
 
 def test_container_on_the_board(layout):
     k = layout.kitchen_layout()
-    # scenes/u_table_layout/README.md: x 1.06, y 1.035, sides parallel to the board's edges, handle towards the robot
-    assert k.cup_pos == pytest.approx((1.06, 1.035, 0.699), abs=1e-4)
+    # module/mixer_station/mixer_station.state.yaml (container02, corner (0.205, 0.0237), yaw 0): x 1.0337, y 1.0175,
+    # sides parallel to the board's edges, handle towards the robot
+    assert k.cup_pos == pytest.approx((1.0337, 1.0175, 0.699), abs=1e-4)
     assert k.cup_yaw_deg == pytest.approx(-90.0)
     assert (k.cup_yaw_deg - k.board_yaw_deg) % 90.0 == pytest.approx(0.0)
     axis = math.degrees(math.atan2(k.robot_pos[1] - k.cup_pos[1], k.robot_pos[0] - k.cup_pos[0]))
@@ -62,38 +66,39 @@ def test_container_on_the_board(layout):
             assert k.mixer_pos[0] - x > 0.161
     report = layout.placement_report()
     for text in (
-        "10.0 cm from the board's edge at the table front",
-        "0.647 m from the robot's joint-1 axis",
-        "closest corner -> board front edge: 4.0 cm",
+        "7.4 cm from the board's edge at the table front",
+        "0.606 m from the robot's joint-1 axis",
+        "closest corner -> board front edge: 2.4 cm",
     ):
         assert text in report, report
 
 
 def test_container_geometry_matches_the_stl(layout):
-    """Numbers measured from components/container/container01_v2.stl (190 x 120 x 69.95 mm, origin at the
-    bottom centre of the bounding box)."""
+    """Numbers measured from components/container02/container02_v2.stl (235 x 100 x 80 mm incl. handle, origin at the
+    centre of the body's bottom face; 3 mm walls, 4 mm floor)."""
     boxes = {name: (centre, half) for name, centre, half in layout.container_collider_boxes()}
     lo = [min(c[i] - h[i] for c, h in boxes.values()) for i in range(3)]
     hi = [max(c[i] + h[i] for c, h in boxes.values()) for i in range(3)]
-    assert lo == pytest.approx([-0.095, -0.060, 0.0])
-    assert hi == pytest.approx([0.095, 0.060, 0.06995])
+    assert lo == pytest.approx([-0.100, -0.050, 0.0])
+    assert hi == pytest.approx([0.135, 0.050, 0.080])
     clo, chi = layout.CONTAINER_CAVITY_LO, layout.CONTAINER_CAVITY_HI
     cavity_centre_x, handle_width = layout.CONTAINER_CAVITY_CENTRE_X, layout.HANDLE_WIDTH
-    assert clo == pytest.approx((-0.090, -0.055, 0.005))
-    assert chi == pytest.approx((0.060, 0.055, 0.06995))
-    assert cavity_centre_x == pytest.approx(-0.015)
+    assert clo == pytest.approx((-0.097, -0.047, 0.004))
+    assert chi == pytest.approx((0.097, 0.047, 0.080))
+    assert cavity_centre_x == pytest.approx(0.0)
     # no collider reaches into the cavity
     for name, (c, h) in boxes.items():
         overlap = all(c[i] - h[i] < chi[i] - 1e-9 and c[i] + h[i] > clo[i] + 1e-9 for i in range(3))
         assert not overlap, f"{name} reaches into the cavity"
-    # the grasp point lies in the handle leg, the handle is narrower than the open gripper (80 mm)
-    (lc, lh) = boxes["handle_leg"]
+    # the grasp point lies in the handle's middle piece (under the tip pads of the horizontal grasp), the handle is
+    # narrower than the open gripper (74 mm with the printed fingers)
+    (lc, lh) = boxes["handle_mid"]
     assert all(abs(layout.HANDLE_GRASP_POINT[i] - lc[i]) <= lh[i] for i in range(3))
-    assert handle_width == pytest.approx(0.020) and handle_width < 0.08
+    assert handle_width == pytest.approx(0.0156) and handle_width < 0.074
     # upright, the rim points average to the centre of the opening
     rim = layout.container_rim_points()
     centre = [sum(p[i] for p in rim) / len(rim) for i in range(3)]
-    assert centre == pytest.approx([-0.015, 0.0, 0.06995])
+    assert centre == pytest.approx([0.0, 0.0, 0.080])
 
 
 def test_container_usd(layout, tmp_path):
@@ -101,7 +106,7 @@ def test_container_usd(layout, tmp_path):
     text = path.read_text()
     assert 'defaultPrim = "Container"' in text
     assert '"PhysicsRigidBodyAPI", "PhysicsMassAPI"' in text and "physics:mass = 0.300000" in text
-    assert text.count('def Cube "') == len(layout.container_collider_boxes()) == 7
+    assert text.count('def Cube "') == len(layout.container_collider_boxes()) == 8
     assert layout.write_container_usda(tmp_path, mass=0.3) == str(path)
     assert layout.write_container_usda(tmp_path, mass=0.4) != str(path)
 
@@ -137,11 +142,12 @@ def test_pour_target_above_the_chute(layout):
 def test_statics_usd(layout, tmp_path):
     path = Path(layout.write_kitchen_statics_usda(tmp_path))
     text = path.read_text()
-    # 13 boxes per table (v2: wooden board instead of the back sheet) + the wooden board on the left table
+    # 13 boxes per table (v2 / v3: wooden board instead of the back sheet; v3's mast has none) + the wooden board on the
+    # left table
     assert text.count('def Cube "') == 3 * 13 + 1
     assert 'def Cube "WoodenBoard"' in text
     assert 'def Cylinder "PandaAdapter"' in text
-    # layout v2: only the bottom table has a wooden board (top at 695 mm) and no back sheet
+    # layout v3 (as v2): only the bottom table has a wooden board (top at 695 mm) and no back sheet
     assert 'def Cube "TableBottom_board"' in text and 'def Cube "TableBottom_back_sheet"' not in text
     assert 'def Cube "TableLeft_board"' not in text and 'def Cube "TableLeft_back_sheet"' in text
     board = text.split('def Cube "TableBottom_board"')[1].split("}")[0]
@@ -175,7 +181,7 @@ def test_visual_meshes_are_the_repo_stls_without_collision(layout, visual_meshes
     from pxr import Usd, UsdGeom, UsdPhysics
 
     paths = visual_meshes.visual_mesh_paths(tmp_path)
-    assert set(paths) == {"table_v1", "table_v2", "board", "adapter", "container"}
+    assert set(paths) == {"table_v1", "table_v3", "board", "adapter", "container"}
     # the board STL (575 x 763 x 19 mm) comes out 1:1 in metres, origin at its bottom centre
     board = Usd.Stage.Open(paths["board"])
     extent = UsdGeom.Mesh(board.GetPrimAtPath("/Visual/mesh")).GetExtentAttr().Get()
@@ -205,9 +211,9 @@ def test_real_setup_report(layout):
         "joint-1 axis: 169 from the near end, 231 from the front edge",
         "turned 45 deg from 'along the table, away from the near end'",
         "front edge 60 from the table's front edge, back edge 17 from the top's back edge",
-        "front edge 259 from the table's front edge = 199 from the board's front edge",
-        "front wall 100 from the table's front edge = 40 from the board's front edge",
-        "back wall 39 in front of the mixer's base plate",
+        "front edge 356 from the table's front edge = 296 from the board's front edge",
+        "front wall 84 from the table's front edge = 24 from the board's front edge",
+        "back wall 172 in front of the mixer's base plate",
         "container +-5 mm / +-3 deg",
     ):
         assert text in report, report

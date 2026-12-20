@@ -7,8 +7,8 @@
 
 Reused from the pour task (``HestiaBeansPour-Franka-Pour``) unchanged: the Franka Panda (same USD, colliders, gains,
 gravity off), the beans, the action space, the PhysX settings and many MDP terms.
-New: the Hestia kitchen (``scenes/u_table_layout``), the real bean container (``components/container``, container01
-v2, grasped at its handle), the mixer with its chute as the target, starting from the robot's home pose without a
+New: the Hestia kitchen (``scenes/u_table_layout``), the real bean container (``components/container02``,
+container02 v2, grasped at its handle), the mixer with its chute as the target, starting from the robot's home pose without a
 reset dataset, a camera-free (proprioceptive) actor, and noise for sim-to-real.
 """
 
@@ -51,18 +51,25 @@ from .layout import (
     CONTAINER_WALL,
     HANDLE_TORSIONAL_PATCH_RADIUS,
     MIXER_COLLIDER_BOXES,
+    hestia_sim_root,
     kitchen_layout,
     write_container_usda,
     write_kitchen_statics_usda,
 )
+from .finger_extension import extension
 from .visual_meshes import visual_mesh_paths
 
 LAYOUT = kitchen_layout()
+FINGER_EXTENSION = extension(str(hestia_sim_root()))
+"""gripper02 on both fingers (components/franka_panda/franka_cfg.py FINGER_EXTENSION): colliders + TCP, see
+:mod:`.finger_extension`."""
 KITCHEN_STATICS_USD = write_kitchen_statics_usda()
 
-# Container (components/container, container01 v2): 0.16 kg, weighed (2026-12-06). Its own friction is a plain PLA print
-# (it slides on the board and the mixer like the real one); the grip comes from the finger pads' material below.
-_CONTAINER_MASS = 0.16
+# Container (components/container02, container02 v2): 0.30 kg ESTIMATED, not weighed: 243.4 cm³ of material (CAD) x PLA
+# 1.24 g/cm³, components/container02/README.md. (container01: 0.16 kg, weighed 2026-12-06.) Weigh the real one and put
+# it here. Its own friction is a plain PLA print (it slides on the board and the mixer like the real one); the grip
+# comes from the finger pads' material below.
+_CONTAINER_MASS = 0.30
 _CONTAINER_FRICTION = 0.5
 
 # Finger pads: high-friction tape on the real gripper. Combine mode "max": a pad touching the container uses the
@@ -79,12 +86,12 @@ CONTAINER_CAVITY = CupGeometry(
     wall_thickness=CONTAINER_WALL,
     bottom_thickness=CONTAINER_FLOOR,
 )
-"""The container's cavity (150 x 110 x 64.95 mm) as a centred cup; its centre is at x = CONTAINER_CAVITY_CENTRE_X."""
+"""The container's cavity (194 x 94 x 76 mm) as a centred cup; its centre is at x = CONTAINER_CAVITY_CENTRE_X."""
 
-# Beans: the pour task's beans (~1 cm spheres, 0.6 g), 13 x 9 = 117 per layer. The lattice has room for 3 layers
-# (351 beans = half full; bean_lattice_c counts the layers that fit in fill_level * depth incl. 6 mm clearance: 0.55
-# gives 3 layers). Training uses _NUM_BEANS = 200 (one full layer + 83, ~0.12 kg) to keep the contact solve cheaper;
-# num_beans=351 restores the half-full container.
+# Beans: the pour task's beans (~1 cm spheres, 0.6 g), 17 x 8 = 136 per layer in container02. The lattice has room
+# for 3 layers (408 beans = about half full; bean_lattice_c counts the layers that fit in fill_level * depth incl. 6 mm
+# clearance: 0.55 gives 3 layers). Training uses _NUM_BEANS = 200 (one full layer + 64, ~0.12 kg) to keep the contact
+# solve cheaper; num_beans=408 fills the three layers. (container01: 13 x 9 = 117 per layer, 351 for three.)
 _BEAN_SHAPE: BeanShape = "sphere"
 _BEAN_RADIUS = 0.005
 _BEAN_LENGTH = 0.004
@@ -96,9 +103,22 @@ _BEAN_COLOR = (0.55, 0.33, 0.16)
 _BEAN_FILL_LEVEL = 0.55
 _NUM_BEANS = 200
 
-# finger drive (panda_finger_joint1; joint2 follows): N/m and N s/m, see _kitchen_robot_cfg
+# finger drive (panda_finger_joint1; joint2 is coupled to it and has no drive of its own: FRANKA_PANDA_CFG's
+# "panda_finger2_passive", q2 = q1 in the sim): N/m and N s/m, see _kitchen_robot_cfg
 _FINGER_DRIVE_STIFFNESS = 3500.0
 _FINGER_DRIVE_DAMPING = 100.0
+# Grasp force per finger [N]. The real robot grasps with a force-controlled grasp(force=20 N) (teleop bridge config
+# grasp_force_n, passed unchanged to libfranka; the hand's firmware does the force control). ASSUMPTION, not measured:
+# 20 N is the normal force each finger presses on the object (the usual meaning of a gripper's grasping force;
+# libfranka's docs do not say whether it is per finger or in total, Franka's Gazebo gripper sim applies half per
+# finger). In the sim the one finger drive (joint1) carries both fingers through the coupling, so its solver effort
+# limit (joint_effort_limit; Isaac Lab's Franka: 200 N) is twice the per-finger force. Checked 2026-12-20 on the
+# grasp policy holding the handle (PhysX projected joint forces): a 20 N cap gave ~10 N on each finger joint, the
+# 40 N cap ~20 N (q1 = q2 within 0.05 mm). With
+# the drive stiffness above the drive saturates once the fingers are pressed in by more than ~12 mm in total, like
+# the real force control.
+_FINGER_GRASP_FORCE = 20.0
+_FINGER_DRIVE_EFFORT_LIMIT = 2.0 * _FINGER_GRASP_FORCE
 
 
 ##
@@ -154,8 +174,35 @@ def spawn_mixer(
 ##
 
 
+def add_finger_extension(stage, finger) -> None:
+    """The finger extension (gripper02) as box colliders under one finger link, in the finger frame (the same pose on
+    both fingers; the right finger's frame is the left one turned 180 deg). The link's mass is left as authored."""
+    from pxr import Gf, UsdGeom, UsdPhysics  # noqa: PLC0415
+
+    root = UsdGeom.Xform.Define(stage, finger.GetPath().AppendChild("gripper02"))
+    for name, (centre, half) in FINGER_EXTENSION["boxes"].items():
+        cube = UsdGeom.Cube.Define(stage, root.GetPath().AppendChild(name))
+        cube.CreateSizeAttr(1.0)
+        cube.CreateDisplayColorAttr([Gf.Vec3f(0.15, 0.45, 0.85)])
+        xf = UsdGeom.Xformable(cube)
+        xf.AddTranslateOp().Set(Gf.Vec3d(*centre))
+        xf.AddScaleOp().Set(Gf.Vec3f(*(2.0 * h for h in half)))
+        UsdPhysics.CollisionAPI.Apply(cube.GetPrim()).CreateCollisionEnabledAttr(True)
+        cube.CreatePurposeAttr(UsdGeom.Tokens.guide)  # colliders hidden; the STL below is what is seen
+    # looks: the part's own STL (gripper02_v2.stl, mm -> m), placed like in franka_cfg.FINGER_EXTENSION; no physics
+    from .visual_meshes import write_visual_mesh_usd  # noqa: PLC0415
+
+    usd = write_visual_mesh_usd(hestia_sim_root() / FINGER_EXTENSION["file"], (0.15, 0.45, 0.85))
+    visual = UsdGeom.Xform.Define(stage, root.GetPath().AppendChild("visual"))
+    w, x, y, z = FINGER_EXTENSION["quat_wxyz"]
+    visual.AddTranslateOp().Set(Gf.Vec3d(*FINGER_EXTENSION["pos"]))
+    visual.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Quatd(w, x, y, z))
+    visual.GetPrim().GetReferences().AddReference(usd)
+
+
 def spawn_kitchen_franka(prim_path: str, cfg: UsdFileCfg, translation=None, orientation=None, **kwargs):
-    """The pour task's Franka (convex-hull arm colliders) with the high-friction pad material on both fingers.
+    """The pour task's Franka (convex-hull arm colliders) with the finger extensions (gripper02, box colliders) and
+    the high-friction pad material on both fingers (standard fingers and extensions).
 
     The fingers' collider prims sit inside instanced USD prims, which cannot carry their own material binding: the
     instanced prims inside the two finger links are made non-instanced (only those, the rest of the robot stays
@@ -181,6 +228,7 @@ def spawn_kitchen_franka(prim_path: str, cfg: UsdFileCfg, translation=None, orie
             for prim in Usd.PrimRange(finger, Usd.TraverseInstanceProxies()):
                 if prim.IsInstance():
                     stage.OverridePrim(prim.GetPath()).SetInstanceable(False)
+            add_finger_extension(stage, finger)
             bound = 0
             for prim in Usd.PrimRange(finger):
                 if prim.HasAPI(UsdPhysics.CollisionAPI):
@@ -205,20 +253,25 @@ def _kitchen_robot_cfg():
     robot.init_state.rot = LAYOUT.robot_rot
     robot.init_state.joint_pos.update({f"panda_joint{i}": q for i, q in enumerate(LAYOUT.robot_home, start=1)})
     robot.init_state.joint_pos["panda_finger_joint.*"] = LAYOUT.gripper_open
-    # Finger drive: closing to 0 on the 20 mm handle deflects each finger by 10 mm. The USD's default 350 N/m would
-    # press with only 3.5 N per finger, too little to hold the container (it twists out about the finger axis);
-    # 2000 N/m gives ~20 N per finger, ~40 N in total like the real robot's grasp(0.020, 40 N).
+    # Finger drive (_FINGER_DRIVE_STIFFNESS): in the horizontal grasp the gripper02 tip pads touch container02's handle
+    # where it is 15.6 mm wide (layout.HANDLE_WIDTH), at a finger joint sum of ~23 mm (the pads sit 3.7 mm inside each
+    # finger frame), so closing to 0 deflects each finger by ~11.5 mm: 3500 N/m would drive with ~40 N, ~20 N per
+    # finger; the effort limit fixes it at _FINGER_DRIVE_EFFORT_LIMIT = 2 x _FINGER_GRASP_FORCE (20 N per finger, as
+    # the real robot's grasp force; see there), whatever the handle's width. ~70 N is the hand's maximum continuous
+    # grasp force, not the force used. (Before 2026-12-20: no cap, ~40 N drive force with gripper02 on container02,
+    # ~35 N with the standard fingers on container01's 20 mm handle, half of it per finger.)
     # contact reporting, for the robot <-> mixer contact sensor (mixer_contact penalty)
     robot.spawn.activate_contact_sensors = True
     # high-friction finger pads (tape on the real gripper)
     robot.spawn.func = spawn_kitchen_franka
     robot.actuators["panda_hand"].stiffness = _FINGER_DRIVE_STIFFNESS
     robot.actuators["panda_hand"].damping = _FINGER_DRIVE_DAMPING
+    robot.actuators["panda_hand"].joint_effort_limit = _FINGER_DRIVE_EFFORT_LIMIT
     return robot
 
 
 def _container_cfg() -> RigidObjectCfg:
-    """The bean container (components/container, container01 v2), standing at its spot on the wooden board.
+    """The bean container (components/container02, container02 v2), standing at its spot on the wooden board.
 
     Spawned from a generated USD (:func:`layout.write_container_usda`): one dynamic rigid body made of box colliders
     (floor, four walls, the handle's bar and leg). The scene key stays ``source_cup`` because the reused pour-task
@@ -328,7 +381,7 @@ def _default_beans_cfg() -> RigidObjectCollectionCfg:
 class KitchenPourSceneCfg(InteractiveSceneCfg):
     """The Hestia kitchen: U tables, the Franka on its adapter, the mixer, the bean container."""
 
-    # Static box colliders of the three tables + the Panda adapter, generated from scenes/u_table_layout/u_layout_v2.py
+    # Static box colliders of the three tables + the Panda adapter, generated from scenes/u_table_layout/u_layout_v3.py
     # (layout.write_kitchen_statics_usda). The real table meshes are not needed without cameras and would be much
     # more expensive to collide with in 1000+ environments.
     kitchen = AssetBaseCfg(prim_path="{ENV_REGEX_NS}/Kitchen", spawn=UsdFileCfg(usd_path=KITCHEN_STATICS_USD))
@@ -377,8 +430,8 @@ class ActionsCfg:
         asset_name="robot",
         joint_names=["panda_finger.*"],
         alpha=1.0 - (1.0 - 0.2) ** (1.0 / 3.0),
-        # the handle is 20 mm wide (10 mm per finger): closing to 0 presses each finger 10 mm into the drive
-        # (~20 N with the Franka finger gains), needed to hold the container by its handle
+        # the gripper02 tip pads touch the handle (15.6 mm there) at a finger joint sum of ~23 mm: closing to 0 presses
+        # each finger ~11.5 mm into the drive, which then presses with its effort limit (20 N per finger)
         close_position=0.0,
         neutral_position=0.04,
         default_position=0.04,  # episodes start with the hand open
@@ -505,7 +558,8 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     events: EventsCfg = EventsCfg()
 
     tcp_body_name: str = "panda_hand"
-    tcp_offset_pos: tuple[float, float, float] = (0.0, 0.0, 0.107)
+    tcp_offset_pos: tuple[float, float, float] = (0.0, 0.0, round(FINGER_EXTENSION["tcp_z"], 4))
+    """TCP in the hand frame: 5 mm above the gripper02 tips (0.180 m below the hand; standard fingers: 0.107)."""
     tcp_offset_rot: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
     table_top: float = LAYOUT.table_top
     """Height of the table tops in the env frame [m]."""
@@ -524,8 +578,8 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
     bean_fill_level: float = _BEAN_FILL_LEVEL
     """Room for 3 layers (half full), see the comment at ``_BEAN_FILL_LEVEL``; :attr:`num_beans` sets the count."""
     num_beans: int | None = _NUM_BEANS
-    """Exact bean count (filled bottom layer first, 117 per layer); ``None`` = all beans up to ``bean_fill_level``
-    (351 = half full)."""
+    """Exact bean count (filled bottom layer first, 136 per layer); ``None`` = all beans up to ``bean_fill_level``
+    (408 = three layers, about half full)."""
     beans_enabled: bool = True
     """``False`` = motion phase: no beans in the scene (fast); success is the pour pose held over the chute instead of
     delivered beans. The observations keep their sizes, so a motion-phase policy can be fine-tuned with beans."""
@@ -614,8 +668,8 @@ class FrankaKitchenPourEnvCfg(ManagerBasedRLEnvCfg):
             raise ValueError("container_mass must be finite and positive.")
         if self.cup_pos_noise > 0.02:
             raise ValueError(
-                "cup_pos_noise above 2 cm exceeds what a blind grasp can tolerate (8 cm gripper opening around the "
-                "20 mm handle, only ~1 cm between the fingers and the box wall along the handle)."
+                "cup_pos_noise above 2 cm exceeds what a blind grasp can tolerate (7.3 cm between the gripper02 tips "
+                "around the ~16 mm handle, only 4-10 mm between the tip pads and the box wall along the handle)."
             )
 
     def play_mode(self) -> None:

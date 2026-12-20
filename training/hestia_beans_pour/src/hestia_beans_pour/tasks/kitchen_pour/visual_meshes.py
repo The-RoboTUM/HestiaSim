@@ -30,15 +30,15 @@ from .layout import hestia_sim_root
 _CONVERTER_VERSION = "1"
 
 # component STL (relative to the repository root) per visual part, and its colour. One table mesh per table version
-# of the U layout v2 (u_layout_v2.TABLE_VERSION): the side tables are v1, the bottom table v2 (with its wooden board,
-# no back sheet); layout.kitchen_statics_usda picks "table_<version>" per table.
+# of the U layout (u_layout_v3.TABLE_VERSION): the side tables are v1, the bottom table v3 (v2 with its wooden board,
+# no back sheet, plus a mast; draft); layout.kitchen_statics_usda picks "table_<version>" per table.
 TABLE_STL = {
     "v1": "components/aluprofil_table/alu_table_no_brace_v1.stl",
-    "v2": "components/aluprofil_table/alu_table_no_brace_v2.stl",
+    "v3": "components/aluprofil_table/alu_table_no_brace_v3.stl",
 }
 BOARD_STL = "components/wooden_board/wooden_board_v1_nov26.stl"
 ADAPTER_STL = "components/panda_adapter/panda_adapter_v1.stl"
-CONTAINER_STL = "components/container/container01_v3.stl"
+CONTAINER_STL = "components/container02/container02_v2.stl"
 VISUAL_PARTS = {
     **{f"table_{version}": (stl, (0.75, 0.77, 0.80)) for version, stl in TABLE_STL.items()},
     "board": (BOARD_STL, (0.93, 0.93, 0.90)),

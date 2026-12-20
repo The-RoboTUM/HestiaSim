@@ -15,9 +15,9 @@ whose change per step is the reward (potential-based shaping). Holding a good st
 costs exactly what was gained, so the shaping cannot be farmed and does not compete with finishing the pour. On top
 come the change of the delivered / spilled bean fractions, a terminal success bonus and a terminal failure penalty.
 
-The container (``components/container``) is grasped at its handle from above, fingers across the 20 mm handle. The
-transport and pour stages use its *pouring lip* (the lowest point of the rim, ``env.cup_pour_point_e()``), because
-the 150 x 110 mm opening is much wider than the chute.
+The container (``components/container02``) is grasped at its handle with the gripper horizontal, fingers across the
+handle (15.6 mm under the tip pads). The transport and pour stages use its *pouring lip* (the lowest point of the rim,
+``env.cup_pour_point_e()``), because the 194 x 94 mm opening is much wider than the chute.
 """
 
 from __future__ import annotations
